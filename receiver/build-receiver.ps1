@@ -15,8 +15,13 @@ $sdkVersion=$env:WindowsSDKVersion.TrimEnd('\')
 $cppwinrt=Join-Path $env:WindowsSdkDir ('Include\'+$sdkVersion+'\cppwinrt')
 if(!(Test-Path -LiteralPath $cppwinrt)) { throw 'C++/WinRT headers are missing from the Windows SDK.' }
 New-Item -ItemType Directory -Path (Join-Path $output 'Assets') -Force | Out-Null
+& cl.exe /nologo /std:c++17 /EHsc /O2 /MT "/Fo$projectRoot\dist\PixelConversionChecks.obj" "/Fe$projectRoot\dist\PixelConversionChecks.exe" "$projectRoot\tests\PixelConversionChecks.cpp"
+if($LASTEXITCODE -ne 0) { throw 'Pixel conversion check build failed.' }
+& "$projectRoot\dist\PixelConversionChecks.exe"
+if($LASTEXITCODE -ne 0) { throw 'Pixel conversion checks failed.' }
 & cl.exe /nologo /std:c++20 /EHsc /O2 /MT /DUNICODE /D_UNICODE /DWINAPI_FAMILY=WINAPI_FAMILY_APP "/I$cppwinrt" "/Fo$output\SmartViewReceiver.obj" "/Fe$output\SmartViewReceiver.exe" "$PSScriptRoot\SmartViewReceiver.cpp" /link /SUBSYSTEM:WINDOWS /APPCONTAINER WindowsApp.lib
 if($LASTEXITCODE -ne 0) { throw 'Smart View receiver compilation failed.' }
+[IO.File]::Delete((Join-Path $output 'SmartViewReceiver.obj'))
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AppxManifest.xml') -Destination $output -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Register-Receiver.ps1') -Destination $output -Force
 Add-Type -AssemblyName System.Drawing
@@ -31,4 +36,8 @@ foreach($size in @(44,50,150)) {
         $bitmap.Save((Join-Path $output ('Assets\'+$name)),[Drawing.Imaging.ImageFormat]::Png)
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
 }
+$makeappx=Join-Path $env:WindowsSdkDir ('bin\'+$sdkVersion+'\x64\makeappx.exe')
+if(!(Test-Path -LiteralPath $makeappx)) { throw 'Windows SDK MakeAppx validation tool is missing.' }
+& $makeappx pack /d $output /p "$projectRoot\dist\SmartViewReceiver-test.appx" /o
+if($LASTEXITCODE -ne 0) { throw 'Receiver manifest/package validation failed.' }
 Write-Output "Built receiver in $output"

@@ -17,9 +17,6 @@ jobs:
       - name: Build native Miracast receiver
         shell: powershell
         run: .\receiver\build-receiver.ps1
-      - name: Remove native compiler intermediate
-        shell: powershell
-        run: Remove-Item -LiteralPath .\dist\SmartViewReceiver\SmartViewReceiver.obj
       - uses: actions/upload-artifact@v4
         with:
           name: SmartViewReceiver-windows-x64-test

@@ -22,6 +22,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "PixelConversion.h"
 
 using namespace winrt;
 using namespace Windows::ApplicationModel::Activation;
@@ -190,7 +191,6 @@ struct Receiver final : implements<Receiver,IFrameworkViewSource,IFrameworkView>
         } catch(...) { Report("ERROR:Cannot open Miracast video stream"); CloseVideo(); }
         deferral.Complete();
     }
-    static uint8_t Clip(int value) { return static_cast<uint8_t>(std::clamp(value,0,255)); }
     void OnFrame(MediaPlayer const& source,unsigned token) noexcept {
         std::unique_lock<std::mutex> guard(frames,std::try_to_lock);
         if(!guard || closing || token!=generation || !video || !gpu) return;
@@ -212,13 +212,7 @@ struct Receiver final : implements<Receiver,IFrameworkViewSource,IFrameworkView>
             software.SoftwareBitmap().CopyToBuffer(buffer);
             uint8_t* bgra=nullptr; check_hresult(buffer.as<::Windows::Storage::Streams::IBufferByteAccess>()->Buffer(&bgra));
             std::vector<uint8_t> uyvy(static_cast<size_t>(width)*height*2);
-            for(size_t i=0,j=0;i<uyvy.size();i+=4,j+=8) {
-                int b=(bgra[j]+bgra[j+4])/2,g=(bgra[j+1]+bgra[j+5])/2,r=(bgra[j+2]+bgra[j+6])/2;
-                uyvy[i]=Clip(((-26*r-87*g+112*b+128)>>8)+128);
-                uyvy[i+1]=Clip(((47*bgra[j+2]+157*bgra[j+1]+16*bgra[j]+128)>>8)+16);
-                uyvy[i+2]=Clip(((112*r-102*g-10*b+128)>>8)+128);
-                uyvy[i+3]=Clip(((47*bgra[j+6]+157*bgra[j+5]+16*bgra[j+4]+128)>>8)+16);
-            }
+            BgraToUyvy(bgra,uyvy.data(),static_cast<size_t>(width)*height);
             if(!WriteAll(video.get(),uyvy.data(),uyvy.size())) { video.reset(); }
         } catch(...) { video.reset(); Report("ERROR:Miracast frame conversion failed"); }
     }
