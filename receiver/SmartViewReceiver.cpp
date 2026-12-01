@@ -25,16 +25,16 @@
 #include "PixelConversion.h"
 
 using namespace winrt;
-using namespace Windows::ApplicationModel::Activation;
-using namespace Windows::ApplicationModel::Core;
-using namespace Windows::Foundation;
-using namespace Windows::Graphics::DirectX;
-using namespace Windows::Graphics::Imaging;
-using namespace Windows::Media;
-using namespace Windows::Media::Miracast;
-using namespace Windows::Media::Playback;
-using namespace Windows::Storage::Streams;
-using namespace Windows::UI::Core;
+using namespace winrt::Windows::ApplicationModel::Activation;
+using namespace winrt::Windows::ApplicationModel::Core;
+using namespace winrt::Windows::Foundation;
+using namespace winrt::Windows::Graphics::DirectX;
+using namespace winrt::Windows::Graphics::Imaging;
+using namespace winrt::Windows::Media;
+using namespace winrt::Windows::Media::Miracast;
+using namespace winrt::Windows::Media::Playback;
+using namespace winrt::Windows::Storage::Streams;
+using namespace winrt::Windows::UI::Core;
 
 // A packaged CoreApplicationView is required by the Miracast receiver API.
 // No Connect window or desktop screenshots are used in this media path.
@@ -75,7 +75,7 @@ struct Receiver final : implements<Receiver,IFrameworkViewSource,IFrameworkView>
                     name.empty() || name.size()>40 || !((width==960 && height==540)||(width==1280 && height==720)||(width==1920 && height==1080)) ||
                     !(fps==0 || fps==30 || fps==60)) throw hresult_invalid_argument();
                 for(wchar_t c:name) if(c<32) throw hresult_invalid_argument();
-                Windows::UI::ViewManagement::ApplicationView::GetForCurrentView().Title(L"Smart View — "+name);
+                winrt::Windows::UI::ViewManagement::ApplicationView::GetForCurrentView().Title(L"Smart View — "+name);
                 Start();
             } catch(...) { Shutdown(); }
         });
