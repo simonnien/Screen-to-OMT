@@ -155,7 +155,7 @@ sealed class InputChannel {
         try {
             while(Running) {
                 using(var current=SmartView!=null?
-                    new NamedPipeServerStream(PipeName,PipeDirection.In,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,Width*Height*2,0,SmartView.Security):
+                    SmartViewSession.CreatePipe(PipeName,PipeDirection.In,Width*Height*2,SmartView.Security):
                     new NamedPipeServerStream(PipeName,PipeDirection.In,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,Width*Height*2,0)) {
                     pipe=current;
                     var connection=current.BeginWaitForConnection(null,null);

@@ -20,6 +20,10 @@ sealed class SmartViewSession {
     public volatile string Status="正在開啟 Smart View 接收器";
     [DllImport("userenv.dll",CharSet=CharSet.Unicode)] static extern int DeriveAppContainerSidFromAppContainerName(string name,out IntPtr sid);
     [DllImport("advapi32.dll")] static extern IntPtr FreeSid(IntPtr sid);
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text,uint revision,out IntPtr descriptor,out uint size);
+    [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetSecurityDescriptorSacl(IntPtr descriptor,out bool present,out IntPtr sacl,out bool defaulted);
+    [DllImport("advapi32.dll")] static extern uint SetSecurityInfo(IntPtr handle,int type,uint information,IntPtr owner,IntPtr group,IntPtr dacl,IntPtr sacl);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
 
     public SmartViewSession(InputChannel channel) {
         input=channel;
@@ -27,15 +31,35 @@ sealed class SmartViewSession {
         IntPtr sid;
         if(DeriveAppContainerSidFromAppContainerName(family,out sid)!=0) throw new Exception("無法識別 Smart View 接收元件。");
         try {
-            Security=new PipeSecurity();
-            Security.SetAccessRuleProtection(true,false);
-            Security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
-            Security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid),PipeAccessRights.ReadWrite|PipeAccessRights.Synchronize,AccessControlType.Allow));
-            // Only this package and the current user can access the two random
-            // local pipes. The low label permits the package's sandbox token.
-            Security.SetSecurityDescriptorSddlForm("S:(ML;;NW;;;LW)",AccessControlSections.Audit);
+            Security=CreatePipeSecurity(new SecurityIdentifier(sid));
         } finally { FreeSid(sid); }
-        control=new NamedPipeServerStream(controlName,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,4096,4096,Security);
+        control=CreatePipe(controlName,PipeDirection.InOut,4096,Security);
+    }
+    internal static PipeSecurity CreatePipeSecurity(SecurityIdentifier packageSid) {
+        var security=new PipeSecurity();
+        security.SetAccessRuleProtection(true,false);
+        security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(packageSid,PipeAccessRights.ReadWrite|PipeAccessRights.Synchronize,AccessControlType.Allow));
+        // Only this package and the current user can access the two random
+        // local pipes. The low label permits the package's sandbox token.
+        return security;
+    }
+    internal static NamedPipeServerStream CreatePipe(string name,PipeDirection direction,int capacity,PipeSecurity security) {
+        var pipe=new NamedPipeServerStream(name,direction,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,capacity,capacity,security,
+            HandleInheritability.None,PipeAccessRights.TakeOwnership);
+        IntPtr descriptor=IntPtr.Zero;
+        try {
+            uint size; bool present,defaulted; IntPtr sacl;
+            if(!ConvertStringSecurityDescriptorToSecurityDescriptor("S:(ML;;NW;;;LW)",1,out descriptor,out size) ||
+                !GetSecurityDescriptorSacl(descriptor,out present,out sacl,out defaulted) || !present)
+                throw new IOException("無法建立接收元件的管線標籤。");
+            // LABEL_SECURITY_INFORMATION changes only the integrity label.
+            // .NET's Audit setter requests SeSecurityPrivilege unnecessarily.
+            uint result=SetSecurityInfo(pipe.SafePipeHandle.DangerousGetHandle(),6,0x10,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,sacl);
+            if(result!=0) throw new IOException("無法設定接收管線標籤："+result);
+            return pipe;
+        } catch { pipe.Dispose(); throw; }
+        finally { if(descriptor!=IntPtr.Zero) LocalFree(descriptor); }
     }
     static string FindPackageFamily() {
         var info=new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"WindowsPowerShell","v1.0","powershell.exe")) {
