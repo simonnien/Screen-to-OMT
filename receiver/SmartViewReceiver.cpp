@@ -213,14 +213,14 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
             uint8_t* bgra=nullptr; check_hresult(buffer.as<::Windows::Storage::Streams::IBufferByteAccess>()->Buffer(&bgra));
             std::vector<uint8_t> uyvy(static_cast<size_t>(width)*height*2);
             BgraToUyvy(bgra,uyvy.data(),static_cast<size_t>(width)*height);
-            if(!WriteAll(video.get(),uyvy.data(),uyvy.size())) { video.reset(); }
-        } catch(...) { video.reset(); Report("ERROR:Miracast frame conversion failed"); }
+            if(!WriteAll(video.get(),uyvy.data(),uyvy.size())) { video.close(); }
+        } catch(...) { video.close(); Report("ERROR:Miracast frame conversion failed"); }
     }
     void CloseVideo() noexcept {
         MediaPlayer old{nullptr};
         {
             std::lock_guard<std::mutex> guard(frames);
-            video.reset(); old=std::exchange(player,nullptr); gpu=nullptr; software=nullptr; blank=nullptr;
+            video.close(); old=std::exchange(player,nullptr); gpu=nullptr; software=nullptr; blank=nullptr;
         }
         try { if(old) old.Close(); } catch(...) {}
     }
