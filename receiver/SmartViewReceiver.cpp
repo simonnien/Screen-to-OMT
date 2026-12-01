@@ -38,7 +38,7 @@ using namespace winrt::Windows::UI::Core;
 
 // A packaged CoreApplicationView is required by the Miracast receiver API.
 // No Connect window or desktop screenshots are used in this media path.
-struct Receiver final : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
+struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
     CoreApplicationView view{nullptr};
     CoreWindow window{nullptr};
     MiracastReceiver receiver{nullptr};
@@ -46,7 +46,7 @@ struct Receiver final : implements<Receiver,IFrameworkViewSource,IFrameworkView>
     MiracastReceiverSettings original{nullptr};
     MediaPlayer player{nullptr};
     VideoFrame gpu{nullptr},software{nullptr},blank{nullptr};
-    unique_handle control,video;
+    winrt::handle control,video;
     std::mutex messages,frames;
     std::atomic<bool> closing{false},started{false},starting{false};
     std::atomic<unsigned> generation{0};
@@ -93,11 +93,11 @@ struct Receiver final : implements<Receiver,IFrameworkViewSource,IFrameworkView>
             if(!(value[i]>=L'0' && value[i]<=L'9') && !(value[i]>=L'a' && value[i]<=L'f') && value[i]!=L'-') return false;
         return true;
     }
-    unique_handle OpenPipe(std::wstring const& name,DWORD access) {
+    winrt::handle OpenPipe(std::wstring const& name,DWORD access) {
         std::wstring path=L"\\\\.\\pipe\\"+name;
         for(int attempt=0;attempt<100 && !closing;attempt++) {
             HANDLE handle=CreateFile2(path.c_str(),access,0,OPEN_EXISTING,nullptr);
-            if(handle!=INVALID_HANDLE_VALUE) return unique_handle{handle};
+            if(handle!=INVALID_HANDLE_VALUE) return winrt::handle{handle};
             Sleep(50);
         }
         throw hresult_error(HRESULT_FROM_WIN32(ERROR_PIPE_NOT_CONNECTED));
