@@ -7,7 +7,7 @@ if(!(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
     $installation=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if(!$installation) { throw 'Visual Studio x64 C++ tools are missing.' }
     $devcmd=Join-Path $installation 'Common7\Tools\VsDevCmd.bat'
-    $variables=& cmd.exe /d /s /c ('""'+$devcmd+'" -arch=x64 -host_arch=x64 >nul && set"')
+    $variables=& cmd.exe /d /c ('call "'+$devcmd+'" -arch=x64 -host_arch=x64 >nul && set')
     if($LASTEXITCODE -ne 0) { throw 'Cannot load Visual Studio build environment.' }
     foreach($line in $variables) { $index=$line.IndexOf('='); if($index -gt 0) { [Environment]::SetEnvironmentVariable($line.Substring(0,$index),$line.Substring($index+1),'Process') } }
 }
