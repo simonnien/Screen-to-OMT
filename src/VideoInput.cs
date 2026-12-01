@@ -1,0 +1,230 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+static class Video {
+    public const int Width=1280, Height=720, Fps=60, Bytes=Width*Height*2;
+    public static readonly Stopwatch Clock=Stopwatch.StartNew();
+    public static byte[] Black(int width,int height=Height) {
+        var data=new byte[width*height*2];
+        for(int i=0;i<data.Length;i+=2) { data[i]=128; data[i+1]=16; }
+        return data;
+    }
+    public static Frame Frame(byte[] data,IntPtr pointer,int width) {
+        return new Frame { Type=2, Timestamp=(long)(Clock.Elapsed.TotalSeconds*10000000), Codec=0x59565955,
+            Width=width, Height=Height, Stride=width*2, FrameRateN=Fps, FrameRateD=1,
+            AspectRatio=(float)width/Height, ColorSpace=709, Data=pointer, DataLength=data.Length };
+    }
+    public static void Configure(string root) {
+        var gst=Path.Combine(root,"vendor","uxplay");
+        Native.SetDllDirectory(gst);
+        Environment.SetEnvironmentVariable("PATH",Path.Combine(root,"vendor","omt","Libraries","Winx64")+";"+gst+";"+Environment.GetEnvironmentVariable("PATH"));
+        Environment.SetEnvironmentVariable("GST_PLUGIN_PATH_1_0",Path.Combine(gst,"lib","gstreamer-1.0"));
+        Environment.SetEnvironmentVariable("GST_PLUGIN_SYSTEM_PATH_1_0",Path.Combine(gst,"lib","gstreamer-1.0"));
+        Directory.CreateDirectory(Path.Combine(root,"state"));
+        Environment.SetEnvironmentVariable("GST_REGISTRY",Path.Combine(root,"state","gst-registry.bin"));
+    }
+}
+
+sealed class OmtOutput : IDisposable {
+    [DllImport("libomt",EntryPoint="omt_send_create",CallingConvention=CallingConvention.Cdecl)]
+    static extern IntPtr CreateUtf8(byte[] name,int quality);
+    [DllImport("libomt",EntryPoint="omt_send_getaddress",CallingConvention=CallingConvention.Cdecl)]
+    static extern int AddressUtf8(IntPtr sender,[Out] byte[] address,int length);
+    [DllImport("libomt",EntryPoint="omt_receive_create",CallingConvention=CallingConvention.Cdecl)]
+    static extern IntPtr ReceiveUtf8(byte[] address,int types,int format,int flags);
+    public IntPtr Handle;
+    public string Address;
+    public OmtOutput(string name) {
+        Handle=CreateUtf8(Encoding.UTF8.GetBytes(name+"\0"),0);
+        if(Handle==IntPtr.Zero) throw new Exception("無法建立 OMT："+name);
+        var address=new byte[1024]; AddressUtf8(Handle,address,address.Length);
+        int end=Array.IndexOf(address,(byte)0); Address=Encoding.UTF8.GetString(address,0,end<0?address.Length:end);
+    }
+    public IntPtr OpenReceiver() { return ReceiveUtf8(Encoding.UTF8.GetBytes(Address+"\0"),2,0,0); }
+    public void Send(byte[] bytes,int width,int height=Video.Height,int fps=Video.Fps) {
+        var pin=GCHandle.Alloc(bytes,GCHandleType.Pinned);
+        try { var frame=Video.Frame(bytes,pin.AddrOfPinnedObject(),width); frame.Height=height; frame.FrameRateN=fps; frame.AspectRatio=(float)width/height; Native.omt_send(Handle,ref frame); }
+        finally { pin.Free(); }
+    }
+    public void Dispose() { if(Handle!=IntPtr.Zero) { Native.omt_send_destroy(Handle); Handle=IntPtr.Zero; } }
+}
+
+sealed class InputChannel {
+    public readonly int Index;
+    public readonly int Width,Height,Fps;
+    public readonly string Name,PipeName;
+    public readonly object FrameLock=new object();
+    public byte[] Latest=Video.Black(Video.Width);
+    public double LastFrameTime=-100;
+    public long Frames;
+    public volatile bool Running;
+    public string Error;
+    public OmtOutput Output;
+    public Process Receiver;
+    public string ConfigPath;
+    public IntPtr CaptureHwnd;
+    NamedPipeServerStream pipe;
+    Task reader,blackPump;
+    readonly object outputLock=new object();
+    readonly byte[] black;
+    int measuredFps=60;
+    double rateStart=-1;
+    int rateFrames;
+    public int OutputFps { get { return Fps==0?measuredFps:Fps; } }
+    // AirPlay's maxFPS is an advisory byte (1..255), not an unlimited mode.
+    public int RequestedFps { get { return Fps==0?255:Fps; } }
+    readonly string root;
+    readonly object logLock=new object();
+    readonly string password;
+    readonly bool customName;
+    public InputChannel(string directory,int index,string secret,string displayName=null,int width=1280,int height=720,int fps=60) {
+        if(!((width==960 && height==540) || (width==1280 && height==720) || (width==1920 && height==1080)) || (fps!=0 && fps!=30 && fps!=60)) throw new ArgumentException("Unsupported video format");
+        Width=width; Height=height; Fps=fps; Latest=Video.Black(width,height); black=Video.Black(width,height);
+        root=directory; Index=index; customName=displayName!=null; Name=displayName??(index==0?"Screen Input 1":"Screen Input 2"); password=secret;
+        PipeName="WirelessScreenVideo-"+Process.GetCurrentProcess().Id+"-"+index;
+    }
+    public string Sink() {
+        return "videoconvert ! videoscale add-borders=true ! video/x-raw,format=UYVY,width="+Width+",height="+Height+",pixel-aspect-ratio=1/1 ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! filesink location=//./pipe/"+PipeName+" buffer-mode=unbuffered sync=false";
+    }
+    public void Start(bool engine,IntPtr job) {
+        Output=new OmtOutput(customName?Name:(Index==0?"Screen Input 1":"Screen Input 2")); Running=true; reader=Task.Run((Action)ReadLoop);
+        blackPump=Task.Run(async delegate {
+            while(Running) {
+                lock(outputLock) {
+                    bool disconnected; lock(FrameLock) disconnected=LastFrameTime<0;
+                    if(Running && disconnected && Output!=null) Output.Send(black,Width,Height,OutputFps);
+                }
+                await Task.Delay(100);
+            }
+        });
+        if(!engine) return;
+        if(CaptureHwnd!=IntPtr.Zero) { StartCapture(job); return; }
+        string configName="input-"+Index+".uxplayrc";
+        ConfigPath=Path.Combine(root,configName);
+        // Separate names, device identities and ports are required for two iPads.
+        // Stable per-workspace identities avoid impersonating the real network card.
+        string identityFile=Path.Combine(root,"state","airplay-identity-"+Index+".txt");
+        string identity;
+        if(File.Exists(identityFile)) identity=File.ReadAllText(identityFile).Trim();
+        else { var random=Guid.NewGuid().ToByteArray(); identity="02:"+BitConverter.ToString(random,0,5).Replace('-',':'); File.WriteAllText(identityFile,identity); }
+        var config="n \""+Name+"\"\nnh\nm "+identity+"\np "+(7800+Index*10)+"\ns "+Width+"x"+Height+"@"+RequestedFps+"\nfps "+RequestedFps+"\nvs \""+Sink()+"\"\nas fakesink\nvsync no\n";
+        if(password.Length>0) config+="pw \""+password+"\"\n";
+        File.WriteAllText(ConfigPath,config,new UTF8Encoding(false));
+        var info=new ProcessStartInfo(Path.Combine(root,"vendor","uxplay","uxplay-windows.exe")) {
+            UseShellExecute=false, WorkingDirectory=root, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true };
+        info.EnvironmentVariables["UXPLAYRC"]=configName;
+        var child=new Process { StartInfo=info };
+        child.OutputDataReceived+=delegate(object s,DataReceivedEventArgs e) { Log(e.Data); };
+        child.ErrorDataReceived+=delegate(object s,DataReceivedEventArgs e) { Log(e.Data); };
+        child.Start(); Receiver=child;
+        if(!Native.AssignProcessToJobObject(job,child.Handle)) throw new Exception("無法管理接收器子程序。");
+        child.BeginOutputReadLine(); child.BeginErrorReadLine();
+    }
+    public void StartCapture(IntPtr job) {
+        var info=new ProcessStartInfo(Path.Combine(root,"vendor","capture-python","python.exe")) {
+            UseShellExecute=false, WorkingDirectory=root, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true,
+            Arguments="\""+Path.Combine(root,"src","capture_smartview.py")+"\" --hwnd "+CaptureHwnd.ToInt64()+" --pipe "+PipeName+" --width "+Width+" --height "+Height+" --fps "+Fps };
+        var child=new Process { StartInfo=info };
+        child.OutputDataReceived+=delegate(object s,DataReceivedEventArgs e) { Log(e.Data); };
+        child.ErrorDataReceived+=delegate(object s,DataReceivedEventArgs e) { Log(e.Data); };
+        child.Start(); Receiver=child;
+        if(!Native.AssignProcessToJobObject(job,child.Handle)) throw new Exception("無法管理 Samsung 視窗來源。");
+        child.BeginOutputReadLine(); child.BeginErrorReadLine();
+    }
+    void Log(string line) {
+        if(line==null) return;
+        if(password.Length>0) line=line.Replace(password,"<REDACTED>");
+        try { lock(logLock) File.AppendAllText(Path.Combine(root,"state","input-receiver-"+Index+".log"),line+Environment.NewLine); }
+        catch(IOException) { /* Logging must not terminate a video receiver. */ }
+    }
+    void ReadLoop() {
+        byte[] scratch=Video.Black(Width,Height);
+        try {
+            while(Running) {
+                using(var current=new NamedPipeServerStream(PipeName,PipeDirection.In,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,Width*Height*2,0)) {
+                    pipe=current;
+                    var connection=current.BeginWaitForConnection(null,null);
+                    while(Running && !connection.AsyncWaitHandle.WaitOne(100)) {}
+                    if(!Running) break;
+                    current.EndWaitForConnection(connection);
+                    while(Running) {
+                        int used=0;
+                        while(used<scratch.Length && Running) {
+                            int n=current.Read(scratch,used,scratch.Length-used);
+                            if(n==0) break;
+                            used+=n;
+                        }
+                        if(used!=scratch.Length || !Running) break;
+                        lock(outputLock) {
+                            if(Fps==0) {
+                                double now=Video.Clock.Elapsed.TotalSeconds;
+                                if(rateStart<0) { rateStart=now; rateFrames=0; }
+                                else {
+                                    rateFrames++;
+                                    if(now-rateStart>=1) {
+                                        measuredFps=Math.Max(1,Math.Min(1000,(int)Math.Round(rateFrames/(now-rateStart))));
+                                        rateStart=now; rateFrames=0;
+                                    }
+                                }
+                            }
+                            Output.Send(scratch,Width,Height,OutputFps);
+                            lock(FrameLock) {
+                                var old=Latest; Latest=scratch; scratch=old; LastFrameTime=Video.Clock.Elapsed.TotalSeconds;
+                            }
+                        }
+                        Interlocked.Increment(ref Frames);
+                    }
+                    MarkDisconnected();
+                }
+            }
+        } catch(Exception ex) { if(Running) { Error=ex.Message; MarkDisconnected(); } }
+    }
+    public void MarkDisconnected() {
+        lock(outputLock) {
+            lock(FrameLock) { LastFrameTime=-100; }
+            rateStart=-1; rateFrames=0;
+            if(Output!=null) Output.Send(black,Width,Height,OutputFps);
+        }
+    }
+    public void CopyInto(byte[] canvas) {
+        CopyInto(canvas,2);
+    }
+    public void CopyInto(byte[] canvas,int count) {
+        if(count<1 || count>4 || Index>=count || canvas.Length!=Video.Bytes*count) throw new ArgumentException("Invalid input layout");
+        lock(FrameLock) {
+            // A static whiteboard may send no updates for a long time. Keep it
+            // visible until the connection actually closes, not until a timer expires.
+            if(LastFrameTime<0) return;
+            for(int row=0;row<Video.Height;row++)
+                Buffer.BlockCopy(Latest,row*Video.Width*2,canvas,row*Video.Width*2*count+Index*Video.Width*2,Video.Width*2);
+        }
+    }
+    public async Task Stop() {
+        Running=false;
+        if(Receiver!=null) {
+            try { if(!Receiver.HasExited) Receiver.Kill(); await Task.Run(()=>Receiver.WaitForExit(5000)); }
+            catch(InvalidOperationException) {} finally { Receiver.Dispose(); Receiver=null; }
+        }
+        if(pipe!=null) { try { pipe.Dispose(); } catch(ObjectDisposedException) {} }
+        if(reader!=null) { await reader; reader=null; }
+        if(blackPump!=null) { await blackPump; blackPump=null; }
+        if(Output!=null) {
+            // Give connected receivers time to consume a final black frame
+            // before removing the sender. Never clear a merely static image.
+            for(int i=0;i<6;i++) { MarkDisconnected(); await Task.Delay(40); }
+            lock(outputLock) { Output.Dispose(); Output=null; }
+        }
+        // The native engine requires a readable password while active. Remove
+        // its per-run configuration when it stops; never store a user password.
+        if(ConfigPath!=null && File.Exists(ConfigPath)) File.Delete(ConfigPath);
+    }
+}
+

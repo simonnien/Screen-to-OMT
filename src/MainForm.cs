@@ -1,0 +1,354 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Xml;
+
+sealed class InputRow {
+    public readonly GroupBox Panel=new GroupBox {Width=1010,Height=270,Margin=new Padding(0,0,0,8)};
+    public readonly TextBox Name=new TextBox {Left=75,Top=25,Width=260,MaxLength=40};
+    public readonly ComboBox Type=new ComboBox {Left=400,Top=23,Width=220,DropDownStyle=ComboBoxStyle.DropDownList};
+    public readonly ComboBox Method=new ComboBox {Left=75,Top=65,Width=215,DropDownStyle=ComboBoxStyle.DropDownList};
+    public readonly ComboBox Window=new ComboBox {Left=75,Top=105,Width=455,DropDownStyle=ComboBoxStyle.DropDownList};
+    public readonly CheckBox UsePassword=new CheckBox {Left=20,Top=67,Width=150,Text="使用 AirPlay 密碼"};
+    public readonly TextBox Password=new TextBox {Left=175,Top=65,Width=220,UseSystemPasswordChar=true,MaxLength=64};
+    public readonly Label Help=new Label {Left=20,Top=108,Width=600,Height=42};
+    public readonly Button Refresh=new Button {Left=540,Top=103,Width=90,Height=30,Text="更新清單"};
+    public readonly Button Start=new Button {Left=20,Top=220,Width=100,Height=32,Text="開始"};
+    public readonly Button Stop=new Button {Left=130,Top=220,Width=100,Height=32,Text="停止",Enabled=false};
+    public readonly Button Inspect=new Button {Left=240,Top=220,Width=110,Height=32,Text="放大預覽"};
+    public readonly Label Status=new Label {Left=365,Top=222,Width=275,Height=43,Text="尚未開始"};
+    public readonly PictureBox Preview=new PictureBox {Left=670,Top=26,Width=320,Height=180,BackColor=Color.Black,SizeMode=PictureBoxSizeMode.Zoom};
+    public readonly Label WindowLabel=new Label {Left=20,Top=109,Width=55,Text="視窗"};
+    public readonly ComboBox Quality=new ComboBox {Left=70,Top=163,Width=140,DropDownStyle=ComboBoxStyle.DropDownList};
+    public readonly ComboBox Rate=new ComboBox {Left=265,Top=163,Width=125,DropDownStyle=ComboBoxStyle.DropDownList};
+    public readonly ComboBox PreviewQuality=new ComboBox {Left=455,Top=163,Width=175,DropDownStyle=ComboBoxStyle.DropDownList};
+    public Form Viewer;
+    public PictureBox LargePreview;
+    public bool Busy;
+    public InputRow(int index) {
+        Quality.Items.AddRange(new object[]{"540p（省資源）","720p（標準）","1080p（清晰）"}); Quality.SelectedIndex=1;
+        Rate.Items.AddRange(new object[]{"30 fps","60 fps","最大（依來源）"}); Rate.SelectedIndex=1;
+        PreviewQuality.Items.AddRange(new object[]{"省資源（320×180）","自動（放大用原畫質）","原畫質"}); PreviewQuality.SelectedIndex=1;
+        Panel.Controls.AddRange(new Control[]{new Label{Left=20,Top=167,Width=50,Text="輸出"},Quality,
+            new Label{Left=220,Top=167,Width=45,Text="幀率"},Rate,new Label{Left=400,Top=167,Width=50,Text="預覽"},PreviewQuality});
+        Panel.Text="輸入 "+(index+1); Name.Text="Screen Input "+(index+1);
+        Type.Items.AddRange(new object[]{"Apple（AirPlay）","Android","Windows"}); Type.SelectedIndex=0;
+        Method.Items.AddRange(new object[]{"無線顯示器視窗","其他程式視窗擷取"}); Method.SelectedIndex=0;
+        Panel.Controls.AddRange(new Control[]{new Label{Left=20,Top=28,Width=55,Text="名稱"},Name,
+            new Label{Left=350,Top=28,Width=50,Text="裝置"},Type,Method,WindowLabel,Window,Refresh,
+            UsePassword,Password,Help,Start,Stop,Inspect,Status,Preview});
+    }
+    public void SetImage(Bitmap image) {
+        Image old=Preview.Image; Preview.Image=image; if(old!=null) old.Dispose();
+        if(LargePreview!=null && !LargePreview.IsDisposed) {
+            old=LargePreview.Image; LargePreview.Image=image==null?null:(Image)image.Clone(); if(old!=null) old.Dispose();
+        }
+    }
+    public void InspectImage() {
+        if(Viewer!=null && !Viewer.IsDisposed) { Viewer.Activate(); return; }
+        Viewer=new Form {Text=Name.Text+"｜預覽",Width=980,Height=600};
+        LargePreview=new PictureBox {Dock=DockStyle.Fill,BackColor=Color.Black,SizeMode=PictureBoxSizeMode.Zoom};
+        if(Preview.Image!=null) LargePreview.Image=(Image)Preview.Image.Clone();
+        Viewer.Controls.Add(LargePreview);
+        Viewer.FormClosed+=delegate { if(LargePreview.Image!=null) LargePreview.Image.Dispose(); LargePreview=null; Viewer=null; };
+        Viewer.Show();
+    }
+}
+
+sealed class ReceiverArgumentsLease {
+    readonly string path,backup;
+    public ReceiverArgumentsLease(string root) {
+        path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"leapbtw","uxplay-windows","arguments.txt");
+        backup=Path.Combine(root,"state","receiver-arguments.backup");
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        if(File.Exists(backup)) {
+            if(File.Exists(path) && File.ReadAllText(path).Trim()!="-nh") throw new Exception("接收器設定與備份不同，請先確認 state 裡的 receiver-arguments.backup。");
+        } else File.WriteAllBytes(backup,File.Exists(path)?File.ReadAllBytes(path):Encoding.UTF8.GetBytes("-n uxplay-windows -nh"));
+        File.WriteAllText(path,"-nh",new UTF8Encoding(false));
+    }
+    public void Restore() {
+        if(File.Exists(backup) && File.Exists(path) && File.ReadAllText(path).Trim()=="-nh") {
+            File.WriteAllBytes(path,File.ReadAllBytes(backup)); File.Delete(backup);
+        }
+    }
+}
+
+
+
+sealed class ScreenToOmt : Form {
+    const int MaximumInputs=4;
+
+    readonly string root=AppDomain.CurrentDomain.BaseDirectory;
+    readonly InputRow[] rows=new InputRow[MaximumInputs];
+    readonly InputChannel[] inputs=new InputChannel[MaximumInputs];
+
+    readonly NumericUpDown inputCount=new NumericUpDown {Minimum=1,Maximum=4,Value=2,Width=60};
+    readonly FlowLayoutPanel list=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12)};
+    readonly Button startAll=new Button {Text="全部開始",Width=115,Height=32};
+    readonly Button stopAll=new Button {Text="全部停止",Width=115,Height=32};
+    readonly Label status=new Label {Dock=DockStyle.Bottom,Height=42,Padding=new Padding(12,3,0,0)};
+    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=200};
+
+    readonly long[] previous=new long[MaximumInputs];
+    readonly Stopwatch fpsClock=Stopwatch.StartNew();
+    ReceiverArgumentsLease receiverSettings;
+
+
+    IntPtr job;
+    volatile bool running;
+    bool loading=true,allBusy,closing;
+
+
+    string PreferencesPath { get { return Path.Combine(root,"state","input-preferences.xml"); } }
+
+    public ScreenToOmt() {
+        Text="Wireless Screen to OMT｜無線螢幕連線轉 OMT"; Width=1090; Height=850;
+        MinimumSize=new Size(800,550); Font=new Font("Microsoft JhengHei UI",10);
+        var header=new FlowLayoutPanel {Dock=DockStyle.Top,Height=92,Padding=new Padding(12),WrapContents=true};
+        header.Controls.AddRange(new Control[]{new Label{Text="輸入數量",Width=80,Height=30},inputCount,startAll,stopAll});
+        var open=new Button {Text="開啟無線顯示器",Width=165,Height=32};
+        var pin=new Button {Text="投影 PIN 設定",Width=145,Height=32};
+        header.Controls.Add(open); header.Controls.Add(pin);
+        header.Controls.Add(new Label {Width=1000,Height=32,Text="FreeShow：OMT 選各路名稱。輸出畫質／幀率於停止該路後調整；預覽畫質可即時調整。"});
+        Controls.Add(list); Controls.Add(header); Controls.Add(status);
+        for(int i=0;i<rows.Length;i++) {
+            int index=i; var row=rows[i]=new InputRow(i); list.Controls.Add(row.Panel);
+            row.Type.SelectedIndexChanged+=delegate { UpdateRows(); RefreshWindows(index); SavePreferences(); };
+            row.Method.SelectedIndexChanged+=delegate { RefreshWindows(index); SavePreferences(); };
+            row.UsePassword.CheckedChanged+=delegate { UpdateRows(); SavePreferences(); };
+            row.Name.Leave+=delegate { SavePreferences(); };
+            row.Quality.SelectedIndexChanged+=delegate { SavePreferences(); };
+            row.Rate.SelectedIndexChanged+=delegate { SavePreferences(); };
+            row.PreviewQuality.SelectedIndexChanged+=delegate { SavePreferences(); };
+            row.Refresh.Click+=delegate { RefreshWindows(index); };
+            row.Start.Click+=async delegate { await StartOne(index,true); };
+            row.Stop.Click+=async delegate { await StopOne(index); };
+            row.Inspect.Click+=delegate { row.InspectImage(); };
+        }
+        LoadPreferences(); loading=false;
+        inputCount.ValueChanged+=delegate { UpdateRows(); SavePreferences(); };
+        startAll.Click+=async delegate {
+            if(allBusy) return; allBusy=true; UpdateRows();
+            try { for(int i=0;i<(int)inputCount.Value;i++) if(!await StartOne(i,true)) break; }
+            finally { allBusy=false; UpdateRows(); }
+        };
+        stopAll.Click+=async delegate { await StopAll(); };
+        open.Click+=delegate { try { Process.Start("explorer.exe","shell:AppsFolder\\Microsoft.PPIProjection_cw5n1h2txyewy!Microsoft.PPIProjection"); } catch(Exception ex) { status.Text=ex.Message; } };
+        pin.Click+=delegate { try { Process.Start("ms-settings:project"); } catch(Exception ex) { status.Text=ex.Message; } };
+        timer.Tick+=delegate { TickPreview(); }; timer.Start();
+        FormClosing+=async delegate(object sender,FormClosingEventArgs e) {
+            if(closing) return;
+            e.Cancel=true;
+            if(allBusy || AnyBusy()) { status.Text="正在開始或停止，請稍後再關閉。"; return; }
+            await StopAll(); SavePreferences(); closing=true;
+            timer.Stop(); foreach(var row in rows) { if(row.Viewer!=null) row.Viewer.Close(); row.SetImage(null); }
+            Close();
+        };
+        UpdateRows(); for(int i=0;i<4;i++) RefreshWindows(i);
+    }
+    bool AnyBusy() { foreach(var row in rows) if(row.Busy) return true; return false; }
+    bool AnyInput() { foreach(var input in inputs) if(input!=null) return true; return false; }
+    void UpdateRows() {
+        int count=(int)inputCount.Value;
+        inputCount.Enabled=!running && !AnyBusy() && !allBusy;
+        startAll.Enabled=stopAll.Enabled=!allBusy && !AnyBusy();
+        for(int i=0;i<4;i++) {
+            var row=rows[i]; if(row==null) continue;
+            row.Panel.Visible=i<count;
+            bool apple=row.Type.SelectedIndex==0, editable=inputs[i]==null && !AnyBusy() && !allBusy;
+            row.Name.Enabled=row.Type.Enabled=row.Quality.Enabled=row.Rate.Enabled=editable;
+            row.UsePassword.Visible=row.Password.Visible=apple;
+            row.Method.Visible=row.Window.Visible=row.Refresh.Visible=row.WindowLabel.Visible=!apple;
+            row.UsePassword.Enabled=editable; row.Password.Enabled=editable && row.UsePassword.Checked;
+            row.Method.Enabled=row.Window.Enabled=row.Refresh.Enabled=editable;
+            row.Help.Visible=apple;
+            row.Help.Text="密碼為 8–64 位英數／符號，不會儲存。\nAndroid／Windows 的投影 PIN 另由 Windows 設定。";
+            row.Start.Enabled=editable; row.Stop.Enabled=inputs[i]!=null && !AnyBusy() && !allBusy;
+        }
+        status.Text=running?"各路獨立輸出中；FreeShow 的 OMT 清單選取各路名稱。":"選擇裝置、來源和畫質，再按單路開始或全部開始。";
+    }
+    void RefreshWindows(int index) {
+        var row=rows[index]; if(row.Type.SelectedIndex==0) return;
+        var old=row.Window.SelectedItem as WindowSources.WindowChoice;
+        row.Window.Items.Clear();
+        foreach(var item in WindowSources.GetReceiverWindows(Handle,row.Method.SelectedIndex==1)) {
+            bool own=false;
+            foreach(var other in rows) if(other.Viewer!=null && other.Viewer.Handle==item.Handle) own=true;
+            if(!own) row.Window.Items.Add(item);
+        }
+        row.Window.SelectedIndex=-1;
+        if(old!=null) for(int i=0;i<row.Window.Items.Count;i++) if(((WindowSources.WindowChoice)row.Window.Items[i]).Handle==old.Handle) row.Window.SelectedIndex=i;
+        if(row.Window.SelectedIndex<0 && row.Window.Items.Count>0 && row.Method.SelectedIndex==0) row.Window.SelectedIndex=0;
+    }
+    static string ValidateName(string value) {
+        string name=(value??"").Trim().Normalize();
+        if(name.Length<1 || name.Length>40) throw new ArgumentException("每個輸入名稱需填寫 1–40 個字。");
+        if(name.StartsWith("-")) throw new ArgumentException("名稱不能以減號開頭。");
+        foreach(char c in name) if(char.IsControl(c) || c=='"' || c=='\\') throw new ArgumentException("名稱不能包含換行、雙引號或反斜線。");
+
+        return name;
+    }
+    void EnsureSession() {
+        if(running) return;
+        Video.Configure(root);
+        job=Native.CreateJobObject(IntPtr.Zero,null); var limits=new Native.JobLimits(); limits.Basic.Flags=0x2000;
+        if(job==IntPtr.Zero || !Native.SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(Native.JobLimits)))) {
+            if(job!=IntPtr.Zero) Native.CloseHandle(job); job=IntPtr.Zero; throw new Exception("無法建立接收器停止控制。");
+        }
+        running=true;
+    }
+    async Task<bool> StartOne(int index,bool engines) {
+        var row=rows[index]; if(row.Busy || inputs[index]!=null) return true;
+        row.Busy=true; UpdateRows(); InputChannel channel=null; Exception failure=null;
+        try {
+            string name=ValidateName(row.Name.Text);
+            for(int i=0;i<(int)inputCount.Value;i++) if(i!=index && name.Equals(rows[i].Name.Text.Trim().Normalize(),StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("輸入名稱不能重複："+name);
+            bool apple=row.Type.SelectedIndex==0;
+            string secret=apple && row.UsePassword.Checked?row.Password.Text:"";
+            if(apple && row.UsePassword.Checked) WindowSources.ValidatePassword(secret);
+            var selected=row.Window.SelectedItem as WindowSources.WindowChoice;
+            if(!apple && selected==null) throw new ArgumentException("請先選取輸入 "+(index+1)+" 的擷取視窗，再按開始。");
+            if(!apple && row.Method.SelectedIndex==0)
+                for(int i=0;i<4;i++) if(i!=index && inputs[i]!=null && rows[i].Type.SelectedIndex!=0 && rows[i].Method.SelectedIndex==0)
+                    throw new ArgumentException("Windows 內建無線顯示器一次接收一台；其他路請改選其他程式視窗擷取。");
+            if(!apple && !IsWindow(selected.Handle)) throw new ArgumentException("選取的視窗已關閉，請更新清單。");
+            EnsureSession();
+            if(engines && apple && receiverSettings==null) receiverSettings=new ReceiverArgumentsLease(root);
+            int[] widths={960,1280,1920},heights={540,720,1080};
+            channel=new InputChannel(root,index,secret,name,widths[row.Quality.SelectedIndex],heights[row.Quality.SelectedIndex],row.Rate.SelectedIndex==0?30:row.Rate.SelectedIndex==1?60:0);
+            if(!apple) channel.CaptureHwnd=selected.Handle;
+            channel.Start(engines,job);
+            inputs[index]=channel;
+            previous[index]=0; row.Status.Text="已開始，等待畫面"; SavePreferences();
+        } catch(Exception ex) { failure=ex; }
+        if(failure!=null) {
+            try { if(channel!=null) await channel.Stop(); await ReleaseUnusedSession(); }
+            catch(Exception cleanup) { failure=new Exception(failure.Message+"；清理失敗："+cleanup.Message); }
+            row.Status.Text="啟動失敗："+failure.Message;
+            if(!closing) MessageBox.Show(this,failure.Message,"輸入 "+(index+1)+" 無法開始");
+        }
+        row.Busy=false; UpdateRows(); return failure==null;
+    }
+    [DllImport("user32")] static extern bool IsWindow(IntPtr window);
+    async Task StopOne(int index) {
+        var row=rows[index]; if(row.Busy) return;
+        row.Busy=true; UpdateRows(); InputChannel channel;
+        channel=inputs[index]; inputs[index]=null;
+        try { if(channel!=null) await channel.Stop(); row.SetImage(null); row.Status.Text="已停止"; }
+        catch(Exception ex) { row.Status.Text="停止時發生錯誤："+ex.Message; }
+        try { await ReleaseUnusedSession(); }
+        catch(Exception ex) { row.Status.Text="清理失敗："+ex.Message; }
+        finally { row.Busy=false; UpdateRows(); }
+    }
+    Task ReleaseUnusedSession() {
+        bool apple=false; foreach(var input in inputs) if(input!=null && input.CaptureHwnd==IntPtr.Zero) apple=true;
+        if(!apple && receiverSettings!=null) { receiverSettings.Restore(); receiverSettings=null; }
+        if(AnyInput()) return Task.FromResult(0);
+        running=false;
+
+
+        if(job!=IntPtr.Zero) { Native.CloseHandle(job); job=IntPtr.Zero; }
+        return Task.FromResult(0);
+    }
+    async Task StopAll() {
+        if(allBusy || AnyBusy()) return;
+        allBusy=true; UpdateRows();
+        try { for(int i=0;i<4;i++) await StopOne(i); }
+        finally { allBusy=false; UpdateRows(); }
+    }
+    static int Clip(int value) { return value<0?0:value>255?255:value; }
+    static Bitmap PreviewBitmap(InputChannel input,bool fullSize,int previewQuality) {
+        int width=previewQuality==2 || (previewQuality==1 && fullSize)?input.Width:previewQuality==0?320:640;
+        int height=width*input.Height/input.Width;
+
+        byte[] pixels=new byte[width*height*3];
+        lock(input.FrameLock) {
+            if(input.LastFrameTime<0) return null;
+            for(int y=0;y<height;y++) for(int x=0;x<width;x++) {
+                int sx=x*input.Width/width;
+                int source=((y*input.Height/height)*input.Width+(sx & ~1))*2, dest=(y*width+x)*3;
+                int u=input.Latest[source]-128, v=input.Latest[source+2]-128;
+                int c=input.Latest[source+((sx & 1)==0?1:3)]-16;
+                pixels[dest]=(byte)Clip((298*c+541*u+128)>>8);
+                pixels[dest+1]=(byte)Clip((298*c-55*u-136*v+128)>>8);
+                pixels[dest+2]=(byte)Clip((298*c+459*v+128)>>8);
+            }
+        }
+        var bitmap=new Bitmap(width,height,PixelFormat.Format24bppRgb);
+        var data=bitmap.LockBits(new Rectangle(0,0,width,height),ImageLockMode.WriteOnly,PixelFormat.Format24bppRgb);
+        try { Marshal.Copy(pixels,0,data.Scan0,pixels.Length); } finally { bitmap.UnlockBits(data); }
+        return bitmap;
+    }
+    void TickPreview() {
+        double elapsed=Math.Max(.001,fpsClock.Elapsed.TotalSeconds); fpsClock.Restart();
+        for(int i=0;i<4;i++) {
+            var input=inputs[i]; if(input==null || rows[i].Busy) continue;
+            bool exited=false;
+            try { exited=input.Receiver!=null && input.Receiver.HasExited; } catch(InvalidOperationException) { exited=true; }
+            if(exited || input.Error!=null) {
+                input.MarkDisconnected();
+                rows[i].SetImage(null); rows[i].Status.Text="來源已中斷，請停止後重啟"; continue;
+            }
+            long frames=Interlocked.Read(ref input.Frames);
+            rows[i].Status.Text=(input.LastFrameTime<0?"等待來源畫面":input.Width+"×"+input.Height+"｜"+((frames-previous[i])/elapsed).ToString("F1")+" fps");
+            previous[i]=frames; rows[i].SetImage(PreviewBitmap(input,rows[i].Viewer!=null,rows[i].PreviewQuality.SelectedIndex));
+        }
+
+    }
+    void LoadPreferences() {
+        if(!File.Exists(PreferencesPath)) return;
+        try {
+            var doc=new XmlDocument(); doc.XmlResolver=null;
+            using(var reader=XmlReader.Create(PreferencesPath,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null})) doc.Load(reader);
+            int count; if(int.TryParse(doc.DocumentElement.GetAttribute("count"),out count) && count>=1 && count<=4) inputCount.Value=count;
+            foreach(XmlElement item in doc.DocumentElement.SelectNodes("Input")) {
+                int index; if(!int.TryParse(item.GetAttribute("index"),out index) || index<0 || index>=4) continue;
+                var row=rows[index]; row.Name.Text=item.GetAttribute("name");
+                string type=item.GetAttribute("type");
+                row.Type.SelectedIndex=type=="Windows"?2:(type=="Android" || type=="Samsung")?1:0;
+                row.Method.SelectedIndex=item.GetAttribute("capture")=="program"?1:0;
+                row.UsePassword.Checked=item.GetAttribute("passwordEnabled")=="true";
+                int value;
+                if(int.TryParse(item.GetAttribute("quality"),out value) && value>=0 && value<=2) row.Quality.SelectedIndex=value;
+                row.Rate.SelectedIndex=item.GetAttribute("fps")=="auto"?2:item.GetAttribute("fps")=="30"?0:1;
+                if(int.TryParse(item.GetAttribute("previewQuality"),out value) && value>=0 && value<=2) row.PreviewQuality.SelectedIndex=value;
+            }
+        } catch(XmlException) {} catch(IOException) {} catch(UnauthorizedAccessException) {}
+    }
+    void SavePreferences() {
+        if(loading) return;
+        try {
+            Directory.CreateDirectory(Path.Combine(root,"state"));
+            var doc=new XmlDocument(); var settings=doc.CreateElement("Inputs"); settings.SetAttribute("count",inputCount.Value.ToString()); doc.AppendChild(settings);
+            for(int i=0;i<4;i++) {
+                var row=rows[i]; var item=doc.CreateElement("Input"); item.SetAttribute("index",i.ToString()); item.SetAttribute("name",row.Name.Text);
+                item.SetAttribute("type",row.Type.SelectedIndex==0?"AirPlay":row.Type.SelectedIndex==1?"Android":"Windows");
+                item.SetAttribute("capture",row.Method.SelectedIndex==1?"program":"wireless");
+                item.SetAttribute("quality",row.Quality.SelectedIndex.ToString());
+                item.SetAttribute("fps",row.Rate.SelectedIndex==0?"30":row.Rate.SelectedIndex==1?"60":"auto");
+                item.SetAttribute("previewQuality",row.PreviewQuality.SelectedIndex.ToString());
+                item.SetAttribute("passwordEnabled",row.UsePassword.Checked?"true":"false"); settings.AppendChild(item);
+            }
+            using(var writer=XmlWriter.Create(PreferencesPath+".tmp",new XmlWriterSettings{Encoding=new UTF8Encoding(false),Indent=true})) doc.Save(writer);
+            if(File.Exists(PreferencesPath)) File.Replace(PreferencesPath+".tmp",PreferencesPath,null); else File.Move(PreferencesPath+".tmp",PreferencesPath);
+        } catch(IOException) { status.Text="無法儲存設定，請確認資料夾可寫入。"; }
+        catch(UnauthorizedAccessException) { status.Text="無法儲存設定，請確認資料夾可寫入。"; }
+    }
+    [STAThread] static int Main() {
+        Application.EnableVisualStyles(); bool created;
+        using(var mutex=new Mutex(true,"Local\\WirelessScreenToOMT",out created)) {
+            if(!created) { MessageBox.Show("請先關閉原本的接收工具，再開啟新版。"); return 1; }
+            using(var app=new ScreenToOmt()) Application.Run(app);
+        }
+        return 0;
+    }
+}

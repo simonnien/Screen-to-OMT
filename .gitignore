@@ -1,0 +1,34 @@
+# Local device preferences, identities, caches and receiver logs
+/state/
+/archive/
+/updates/
+*.uxplayrc
+*.log
+*.etl
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+
+# Downloaded runtimes and third-party binaries are supplied separately
+/vendor/
+
+# Builds, packages and test results
+*.exe
+*.dll
+*.pdb
+*.bak
+*.zip
+/dist/
+/tests/bin/
+/tests/reports/
+__pycache__/
+*.py[cod]
+
+# Local editor and OS files
+.vs/
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
