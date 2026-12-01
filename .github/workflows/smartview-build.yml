@@ -1,0 +1,27 @@
+name: Smart View receiver build
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/android-smart-view]
+    paths: ['receiver/**', 'src/**', 'build.ps1', '.github/workflows/smartview-build.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build desktop app
+        shell: powershell
+        run: .\build.ps1
+      - name: Build native Miracast receiver
+        shell: powershell
+        run: .\receiver\build-receiver.ps1
+      - name: Remove native compiler intermediate
+        shell: powershell
+        run: Remove-Item -LiteralPath .\dist\SmartViewReceiver\SmartViewReceiver.obj
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartViewReceiver-windows-x64-test
+          path: dist/SmartViewReceiver/
+          if-no-files-found: error

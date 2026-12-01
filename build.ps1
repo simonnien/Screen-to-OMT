@@ -2,5 +2,5 @@ param([string]$OutputName='Wireless-Screen-to-OMT.exe')
 $ErrorActionPreference='Stop'
 if([IO.Path]::GetFileName($OutputName) -ne $OutputName) { throw 'OutputName must be a file name' }
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /main:ScreenToOmt /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /out:"$PSScriptRoot\$OutputName" "$PSScriptRoot\src\Native.cs" "$PSScriptRoot\src\VideoInput.cs" "$PSScriptRoot\src\WindowSources.cs" "$PSScriptRoot\src\MainForm.cs" "$PSScriptRoot\src\AssemblyInfo.cs"
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /main:ScreenToOmt /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /out:"$PSScriptRoot\$OutputName" "$PSScriptRoot\src\Native.cs" "$PSScriptRoot\src\VideoInput.cs" "$PSScriptRoot\src\WindowSources.cs" "$PSScriptRoot\src\SmartViewSession.cs" "$PSScriptRoot\src\MainForm.cs" "$PSScriptRoot\src\AssemblyInfo.cs"
 if($LASTEXITCODE -ne 0) { throw 'Wireless Screen to OMT build failed' }

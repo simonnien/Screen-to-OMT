@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+ xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
+ <Identity Name="WirelessScreenToOMT.MiracastReceiver" Publisher="CN=WirelessScreenToOMT" Version="1.0.0.0" ProcessorArchitecture="x64" />
+ <Properties><DisplayName>Wireless Screen to OMT — Smart View Receiver</DisplayName><PublisherDisplayName>Wireless Screen to OMT</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
+ <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+ <Resources><Resource Language="en-us" /></Resources>
+ <Applications>
+  <Application Id="Receiver" Executable="SmartViewReceiver.exe" EntryPoint="WirelessScreenToOMT.Receiver">
+   <uap:VisualElements DisplayName="Smart View Receiver" Description="Receives Miracast video for Wireless Screen to OMT" BackgroundColor="#152A38" Square150x150Logo="Assets\Logo150.png" Square44x44Logo="Assets\Logo44.png" />
+   <Extensions><uap:Extension Category="windows.protocol"><uap:Protocol Name="wstosmartview"><uap:DisplayName>Wireless Screen to OMT Smart View</uap:DisplayName></uap:Protocol></uap:Extension></Extensions>
+  </Application>
+ </Applications>
+ <Capabilities><Capability Name="internetClientServer" /><Capability Name="privateNetworkClientServer" /><DeviceCapability Name="wiFiControl" /></Capabilities>
+</Package>

@@ -71,6 +71,8 @@ sealed class InputChannel {
     public Process Receiver;
     public string ConfigPath;
     public IntPtr CaptureHwnd;
+    public readonly bool UseSmartView;
+    public SmartViewSession SmartView;
     NamedPipeServerStream pipe;
     Task reader,blackPump;
     readonly object outputLock=new object();
@@ -85,16 +87,18 @@ sealed class InputChannel {
     readonly object logLock=new object();
     readonly string password;
     readonly bool customName;
-    public InputChannel(string directory,int index,string secret,string displayName=null,int width=1280,int height=720,int fps=60) {
+    public InputChannel(string directory,int index,string secret,string displayName=null,int width=1280,int height=720,int fps=60,bool smartView=false) {
         if(!((width==960 && height==540) || (width==1280 && height==720) || (width==1920 && height==1080)) || (fps!=0 && fps!=30 && fps!=60)) throw new ArgumentException("Unsupported video format");
         Width=width; Height=height; Fps=fps; Latest=Video.Black(width,height); black=Video.Black(width,height);
         root=directory; Index=index; customName=displayName!=null; Name=displayName??(index==0?"Screen Input 1":"Screen Input 2"); password=secret;
-        PipeName="WirelessScreenVideo-"+Process.GetCurrentProcess().Id+"-"+index;
+        UseSmartView=smartView;
+        PipeName=(smartView?"LOCAL\\":"")+"WirelessScreenVideo-"+Process.GetCurrentProcess().Id+"-"+index+"-"+Guid.NewGuid().ToString("N");
     }
     public string Sink() {
         return "videoconvert ! videoscale add-borders=true ! video/x-raw,format=UYVY,width="+Width+",height="+Height+",pixel-aspect-ratio=1/1 ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! filesink location=//./pipe/"+PipeName+" buffer-mode=unbuffered sync=false";
     }
     public void Start(bool engine,IntPtr job) {
+        if(engine && UseSmartView) SmartView=new SmartViewSession(this);
         Output=new OmtOutput(customName?Name:(Index==0?"Screen Input 1":"Screen Input 2")); Running=true; reader=Task.Run((Action)ReadLoop);
         blackPump=Task.Run(async delegate {
             while(Running) {
@@ -106,6 +110,7 @@ sealed class InputChannel {
             }
         });
         if(!engine) return;
+        if(UseSmartView) { SmartView.Start(); return; }
         if(CaptureHwnd!=IntPtr.Zero) { StartCapture(job); return; }
         string configName="input-"+Index+".uxplayrc";
         ConfigPath=Path.Combine(root,configName);
@@ -149,7 +154,9 @@ sealed class InputChannel {
         byte[] scratch=Video.Black(Width,Height);
         try {
             while(Running) {
-                using(var current=new NamedPipeServerStream(PipeName,PipeDirection.In,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,Width*Height*2,0)) {
+                using(var current=SmartView!=null?
+                    new NamedPipeServerStream(PipeName,PipeDirection.In,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,Width*Height*2,0,SmartView.Security):
+                    new NamedPipeServerStream(PipeName,PipeDirection.In,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,Width*Height*2,0)) {
                     pipe=current;
                     var connection=current.BeginWaitForConnection(null,null);
                     while(Running && !connection.AsyncWaitHandle.WaitOne(100)) {}
@@ -214,6 +221,7 @@ sealed class InputChannel {
             catch(InvalidOperationException) {} finally { Receiver.Dispose(); Receiver=null; }
         }
         if(pipe!=null) { try { pipe.Dispose(); } catch(ObjectDisposedException) {} }
+        if(SmartView!=null) { await SmartView.Stop(); SmartView=null; }
         if(reader!=null) { await reader; reader=null; }
         if(blackPump!=null) { await blackPump; blackPump=null; }
         if(Output!=null) {
