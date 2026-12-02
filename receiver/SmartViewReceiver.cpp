@@ -114,6 +114,10 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             ReadCommands();
             receiver=MiracastReceiver();
             auto status=receiver.GetStatus();
+            for(int attempt=0;attempt<40 && !closing && status.WiFiStatus()==MiracastReceiverWiFiStatus::MiracastSupportUndetermined;attempt++) {
+                co_await resume_after(std::chrono::milliseconds(250));
+                status=receiver.GetStatus();
+            }
             if(status.WiFiStatus()!=MiracastReceiverWiFiStatus::MiracastSupported && status.WiFiStatus()!=MiracastReceiverWiFiStatus::MiracastSupportNotOptimized)
                 throw hresult_error(E_FAIL,L"Wi-Fi Direct / Miracast is unavailable");
             if(status.ListeningStatus()!=MiracastReceiverListeningStatus::NotListening)

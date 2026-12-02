@@ -12,12 +12,14 @@ static class SmartViewSmoke {
         IntPtr job=Native.CreateJobObject(IntPtr.Zero,null);
         var limits=new Native.JobLimits(); limits.Basic.Flags=0x2000;
         if(job==IntPtr.Zero || !Native.SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(Native.JobLimits)))) throw new Exception("Job creation failed");
-        var input=new InputChannel(root,90,"","Smart View Test",960,540,30,true);
+        var input=new InputChannel(root,90,"","Smart View Test",1280,720,60,true);
         try {
             input.Start(true,job);
             for(int attempt=0;attempt<180;attempt++) {
                 if(input.Error!=null) throw new Exception(input.Error);
                 if(input.SmartView.Status.StartsWith("Smart View 中選",StringComparison.Ordinal)) {
+                    await Task.Delay(3000);
+                    if(input.Error!=null) throw new Exception(input.Error);
                     Console.WriteLine("PASS: desktop Miracast listener ready, no registration or window capture");
                     return;
                 }

@@ -304,7 +304,7 @@ sealed class ScreenToOmt : Form {
             try { exited=input.Receiver!=null && input.Receiver.HasExited; } catch(InvalidOperationException) { exited=true; }
             if(exited || input.Error!=null) {
                 input.MarkDisconnected();
-                rows[i].SetImage(null); rows[i].Status.Text="來源已中斷，請停止後重啟"; continue;
+                rows[i].SetImage(null); rows[i].Status.Text=input.Error??"來源已中斷，請停止後重啟"; continue;
             }
             long frames=Interlocked.Read(ref input.Frames);
             string directStatus=input.SmartView==null?null:input.SmartView.Status;
