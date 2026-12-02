@@ -8,6 +8,7 @@
 - Windows 10 2004（19041）或更新版本，x64，硬體及驅動需支援 Wi-Fi Direct／Miracast。
 - 安裝 Windows「無線顯示器」選用功能，並保持 Wi-Fi 開啟。
 - 先關閉 Windows「連線／無線顯示器」及其他 Miracast 接收器。
+- 將 Windows 設定 → 系統 → 投影到此電腦的第一個選單設為「永遠關閉」。僅關閉「連線」視窗不足以釋放系統接收器；內建投影啟用時，Windows 會拒絕工具修改接收設定。使用本工具期間由工具負責接收，日後要回到內建接收時再改回原設定。
 - 將 SmartViewReceiver.exe 放到 vendor/smartview/。開發時也會尋找 dist/SmartViewReceiver/。
 - 不需要開發人員模式、應用程式註冊、信任憑證或手機 App。
 
@@ -27,6 +28,8 @@ receiver/build-receiver.ps1 需要 Visual Studio C++ x64 Build Tools 與 Windows
 
 主程式、管線權限、三種解析度、斷線黑畫面及模擬 120fps 以 tests/run-tests.ps1 驗證；原生色彩轉換及接收器編譯由 CI 驗證。
 手機配對、實際畫面與延遲仍需實機確認。
+
+若啟動時出現「Cannot configure Miracast receiver」，先確認內建投影已設為「永遠關閉」。這是 Windows 接收器占用衝突，不代表需要註冊套件或提高系統管理員權限。
 
 ## 舊測試元件
 

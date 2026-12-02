@@ -23,7 +23,7 @@ sealed class SmartViewSession {
         input=channel;
         helperPath=Path.Combine(root,"vendor","smartview","SmartViewReceiver.exe");
         if(!File.Exists(helperPath)) helperPath=Path.Combine(root,"dist","SmartViewReceiver","SmartViewReceiver.exe");
-        if(!File.Exists(helperPath)) throw new IOException("缺少 Smart View 接收元件，請依 docs/SMART_VIEW.md 放入新版元件。");
+        if(!File.Exists(helperPath)) throw new IOException("找不到 Smart View 接收元件，詳見 docs/SMART_VIEW.md。");
         Security=CreatePipeSecurity();
         control=CreatePipe(controlName,PipeDirection.InOut,4096,Security);
     }

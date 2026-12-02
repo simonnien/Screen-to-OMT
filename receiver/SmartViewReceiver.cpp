@@ -123,7 +123,10 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             settings.FriendlyName(name);
             settings.AuthorizationMethod(MiracastReceiverAuthorizationMethod::PinDisplayRequired);
             auto applied=receiver.DisconnectAllAndApplySettings(settings);
-            if(applied.Status()!=MiracastReceiverApplySettingsStatus::Success) throw hresult_error(E_ACCESSDENIED,L"Cannot configure Miracast receiver");
+            if(applied.Status()==MiracastReceiverApplySettingsStatus::AccessDenied)
+                throw hresult_error(E_ACCESSDENIED,L"Set Windows Projecting to this PC to Always Off, then retry");
+            if(applied.Status()!=MiracastReceiverApplySettingsStatus::Success)
+                throw hresult_error(E_FAIL,L"Cannot configure Miracast receiver");
             settingsChanged=true;
             session=receiver.CreateSession(nullptr);
             session.MaxSimultaneousConnections(1);

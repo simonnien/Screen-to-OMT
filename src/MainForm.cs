@@ -175,7 +175,7 @@ sealed class ScreenToOmt : Form {
             row.UsePassword.Enabled=editable; row.Password.Enabled=editable && row.UsePassword.Checked;
             row.Method.Enabled=row.Window.Enabled=row.Refresh.Enabled=editable;
             row.Help.Visible=apple || direct;
-            row.Help.Text=direct?"開始後在手機 Smart View 選此路名稱，不需要選取視窗。\n配對 PIN 會顯示在下方狀態；不需要開發人員模式。":
+            row.Help.Text=direct?"先將 Windows「投影到此電腦」設為永遠關閉，再按開始。\n手機 Smart View 選此路名稱；配對 PIN 顯示在下方。":
                 "密碼為 8–64 位英數／符號，不會儲存。\nAndroid／Windows 的投影 PIN 另由 Windows 設定。";
             row.Start.Enabled=editable; row.Stop.Enabled=inputs[i]!=null && !AnyBusy() && !allBusy;
         }
