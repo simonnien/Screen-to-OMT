@@ -72,36 +72,44 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             if(!(value[i]>=L'0' && value[i]<=L'9') && !(value[i]>=L'a' && value[i]<=L'f') && value[i]!=L'-') return false;
         return true;
     }
-    winrt::handle OpenPipe(std::wstring const& name,DWORD access) {
+    winrt::handle OpenPipe(std::wstring const& name,DWORD access,bool asynchronous=false) {
         std::wstring path=L"\\\\.\\pipe\\"+name;
         DWORD lastError=ERROR_PIPE_NOT_CONNECTED;
         for(int attempt=0;attempt<100 && !closing;attempt++) {
-            HANDLE handle=CreateFile2(path.c_str(),access,0,OPEN_EXISTING,nullptr);
+            CREATEFILE2_EXTENDED_PARAMETERS parameters{};
+            parameters.dwSize=sizeof(parameters);
+            parameters.dwFileFlags=asynchronous?FILE_FLAG_OVERLAPPED:0;
+            HANDLE handle=CreateFile2(path.c_str(),access,0,OPEN_EXISTING,&parameters);
             if(handle!=INVALID_HANDLE_VALUE) return winrt::handle{handle};
             lastError=GetLastError();
             Sleep(50);
         }
         throw hresult_error(HRESULT_FROM_WIN32(lastError));
     }
-    static bool WriteAll(HANDLE pipe,void const* data,size_t length) {
+    static bool WriteAll(HANDLE pipe,void const* data,size_t length,bool asynchronous=false) {
         auto bytes=static_cast<unsigned char const*>(data);
+        winrt::handle event{asynchronous?CreateEventW(nullptr,TRUE,FALSE,nullptr):nullptr};
         while(length) {
             DWORD written=0;
-            if(!WriteFile(pipe,bytes,static_cast<DWORD>(length),&written,nullptr) || !written) return false;
+            OVERLAPPED operation{}; operation.hEvent=event.get();
+            if(event) ResetEvent(event.get());
+            bool complete=WriteFile(pipe,bytes,static_cast<DWORD>(length),&written,asynchronous?&operation:nullptr)!=FALSE;
+            if(!complete && asynchronous && GetLastError()==ERROR_IO_PENDING) complete=GetOverlappedResult(pipe,&operation,&written,TRUE)!=FALSE;
+            if(!complete || !written) return false;
             bytes+=written; length-=written;
         }
         return true;
     }
     void Report(std::string const& message) noexcept {
         std::lock_guard<std::mutex> guard(messages);
-        if(control) { auto line=message+"\n"; WriteAll(control.get(),line.data(),line.size()); }
+        if(control) { auto line=message+"\n"; WriteAll(control.get(),line.data(),line.size(),true); }
     }
     fire_and_forget Start() {
         auto lifetime=get_strong();
         starting=true;
         co_await resume_background();
         try {
-            control=OpenPipe(controlName,GENERIC_READ|GENERIC_WRITE);
+            control=OpenPipe(controlName,GENERIC_READ|GENERIC_WRITE,true);
 
             ReadCommands();
             receiver=MiracastReceiver();
@@ -140,8 +148,15 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
         auto lifetime=get_strong();
         co_await resume_background();
         // The only command is STOP. Broken control IPC also stops reception.
-        std::string command; char ch; DWORD read;
-        while(!closing && ReadFile(control.get(),&ch,1,&read,nullptr) && read) {
+        // Separate overlapped operations allow status/PIN writes while STOP
+        // reads are pending. Synchronous duplex pipe handles serialize I/O.
+        winrt::handle event{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+        std::string command; char ch;
+        while(!closing) {
+            DWORD read=0; OVERLAPPED operation{}; operation.hEvent=event.get(); ResetEvent(event.get());
+            bool complete=ReadFile(control.get(),&ch,1,&read,&operation)!=FALSE;
+            if(!complete && GetLastError()==ERROR_IO_PENDING) complete=GetOverlappedResult(control.get(),&operation,&read,TRUE)!=FALSE;
+            if(!complete || !read) break;
             if(ch=='\n') { if(command=="STOP") break; command.clear(); }
             else if(ch!='\r') { if(command.size()>16) break; command+=ch; }
         }

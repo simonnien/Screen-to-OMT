@@ -14,7 +14,7 @@ if(!(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 $sdkVersion=$env:WindowsSDKVersion.TrimEnd('\')
 $cppwinrt=Join-Path $env:WindowsSdkDir ('Include\'+$sdkVersion+'\cppwinrt')
 if(!(Test-Path -LiteralPath $cppwinrt)) { throw 'C++/WinRT headers are missing from the Windows SDK.' }
-New-Item -ItemType Directory -Path (Join-Path $output 'Assets') -Force | Out-Null
+New-Item -ItemType Directory -Path $output -Force | Out-Null
 & cl.exe /nologo /std:c++17 /EHsc /O2 /MT "/Fo$projectRoot\dist\PixelConversionChecks.obj" "/Fe$projectRoot\dist\PixelConversionChecks.exe" "$projectRoot\tests\PixelConversionChecks.cpp"
 if($LASTEXITCODE -ne 0) { throw 'Pixel conversion check build failed.' }
 & "$projectRoot\dist\PixelConversionChecks.exe"
