@@ -50,5 +50,5 @@ jobs:
           fi
           test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh release upload "$tag" release-assets/Screen-to-OMT-macOS-universal-test.zip --repo "$GITHUB_REPOSITORY" --clobber
-          sha256sum release-assets/Screen-to-OMT-macOS-universal-test.zip > release-assets/MACOS_SHA256SUMS.txt
+          sha256sum release-assets/Screen-to-OMT-macOS-universal-test.zip | sed 's#release-assets/##' > release-assets/MACOS_SHA256SUMS.txt
           gh release upload "$tag" release-assets/MACOS_SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

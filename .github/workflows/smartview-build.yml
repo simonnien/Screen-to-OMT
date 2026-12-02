@@ -1,8 +1,8 @@
-name: Smart View receiver build
+name: Windows build
 on:
   workflow_dispatch:
   push:
-    branches: [feature/android-smart-view]
+    branches: [feature/android-smart-view, main]
     paths: ['receiver/**', 'src/**', 'tests/**', 'build.ps1', '.github/workflows/smartview-build.yml']
 permissions:
   contents: read
@@ -22,6 +22,6 @@ jobs:
         run: .\tests\run-scrcpy-checks.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: SmartViewReceiver-windows-x64-test
+          name: Screen-to-OMT-Windows-native
           path: dist/SmartViewReceiver/
           if-no-files-found: error
