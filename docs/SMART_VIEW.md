@@ -27,7 +27,13 @@
 receiver/build-receiver.ps1 需要 Visual Studio C++ x64 Build Tools 與 Windows SDK，或從 GitHub Actions 下載原生接收器 artifact。
 
 主程式、管線權限、三種解析度、斷線黑畫面及模擬 120fps 以 tests/run-tests.ps1 驗證；原生色彩轉換及接收器編譯由 CI 驗證。
-手機配對、實際畫面與延遲仍需實機確認。
+Samsung 實機測試已確認可接收畫面；1080p／最大幀率在啟用即時播放後，連續輸出約 30fps。這是該次測試的解碼端幀率，不是所有裝置的上限或效能保證；延遲及其他電腦仍需實測。
+
+「最大」會送出實際取得的畫面，並不補幀。Windows 公開的 MiracastReceiverVideoStreamSettings 只提供尺寸及位元率，沒有要求傳送端使用特定幀率的欄位。調整本工具輸出尺寸，也不等於改變手機的傳輸設定。
+
+接收器使用 MediaPlayer.RealTimePlayback=true 處理即時串流。未啟用時，測試曾只有約 4fps，儘管後續格式轉換及傳送每幀僅需約 11ms。
+
+測試版將幀率及處理耗時寫入本機 state/smartview-performance-輸入索引.log，不含手機影像或 PIN。持續滑動畫面時可用 tests/CheckSmartViewRate.ps1 -Since 指定測試起始時間檢查峰值；靜止畫面不能用來判定最大幀率。
 
 若啟動時出現「Cannot configure Miracast receiver」，先確認內建投影已設為「永遠關閉」。這是 Windows 接收器占用衝突，不代表需要註冊套件或提高系統管理員權限。
 
