@@ -1,6 +1,8 @@
 # Screen to OMT
 
-**螢幕輸入轉 OMT**：在 Windows 接收 Apple 螢幕鏡像或擷取程式視窗，轉成可供 FreeShow 等 OMT 接收端使用的獨立影像來源。
+**螢幕輸入轉 OMT**：將手機螢幕及程式視窗轉成可供 FreeShow 等 OMT 接收端使用的獨立影像來源。
+
+Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測試版](docs/MACOS.md)先提供 Android USB／網路與 OMT 輸出，支援 Apple 晶片及 Intel（macOS 13 以上）。兩個平台使用不同安裝包。
 
 ## 功能
 

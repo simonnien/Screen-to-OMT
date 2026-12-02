@@ -28,7 +28,7 @@ cp "$WORK/deps/omt/LICENSE.txt" "$APP/Contents/Resources/Licenses/OMT.txt"
 cp "$WORK/deps/omt/Libraries/MacOS/"*.dylib "$APP/Contents/Frameworks/"
 cp "$ROOT/THIRD_PARTY.md" "$APP/Contents/Resources/Licenses/THIRD_PARTY.md"
 for library in "$APP/Contents/Frameworks/"*.dylib; do
-  lipo -verify_arch arm64 x86_64 "$library"
+  lipo "$library" -verify_arch arm64 x86_64
   install_name_tool -id "@rpath/$(basename "$library")" "$library"
   while read -r dependency; do
     base="$(basename "$dependency")"
@@ -44,7 +44,7 @@ for arch in arm64 x86_64; do
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o "$WORK/ScreenToOMT-$arch"
 done
 lipo -create "$WORK/ScreenToOMT-arm64" "$WORK/ScreenToOMT-x86_64" -output "$APP/Contents/MacOS/ScreenToOMT"
-lipo -verify_arch arm64 x86_64 "$APP/Contents/MacOS/ScreenToOMT"
+lipo "$APP/Contents/MacOS/ScreenToOMT" -verify_arch arm64 x86_64
 cp "$ROOT/macos/Info.plist" "$APP/Contents/Info.plist"
 for item in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/Resources/Runtime/"*/adb "$APP/Contents/Resources/Runtime/"*/scrcpy; do
   codesign --force --sign - --timestamp=none "$item"
