@@ -117,7 +117,7 @@ sealed class ScreenToOmt : Form {
     string PreferencesPath { get { return Path.Combine(root,"state","input-preferences.xml"); } }
 
     public ScreenToOmt() {
-        Text="Wireless Screen to OMT｜無線螢幕連線轉 OMT"; Width=1090; Height=850;
+        Text="Screen to OMT｜螢幕輸入轉 OMT"; Width=1090; Height=850;
         MinimumSize=new Size(800,550); Font=new Font("Microsoft JhengHei UI",10);
         var header=new FlowLayoutPanel {Dock=DockStyle.Top,Height=92,Padding=new Padding(12),WrapContents=true};
         header.Controls.AddRange(new Control[]{new Label{Text="輸入數量",Width=80,Height=30},inputCount,startAll,stopAll});

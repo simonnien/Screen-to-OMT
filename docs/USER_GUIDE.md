@@ -1,6 +1,6 @@
 # 使用說明
 
-1. 開啟 `Wireless-Screen-to-OMT.exe`。
+1. 開啟 `Screen-to-OMT.exe`。
 2. 選擇 1～4 路輸入，為每一路輸入不同名稱。
 3. 選擇 Apple、Android 或 Windows。
 4. 選擇輸出解析度及幀率，再按該路「開始」。

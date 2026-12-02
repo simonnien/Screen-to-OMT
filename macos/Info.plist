@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Screen to OMT</string>
+<key>CFBundleDisplayName</key><string>Screen to OMT</string>
+<key>CFBundleIdentifier</key><string>org.screentoomt.app</string>
+<key>CFBundleExecutable</key><string>ScreenToOMT</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
+<key>CFBundleVersion</key><string>110</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSScreenCaptureUsageDescription</key><string>擷取您選取的 Android 手機視窗，提供預覽並傳送到 OMT。</string>
+<key>NSLocalNetworkUsageDescription</key><string>連接您授權的 Android 設備，並在區域網路發布 OMT 影像來源。</string>
+</dict></plist>
