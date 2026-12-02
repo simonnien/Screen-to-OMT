@@ -19,6 +19,9 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 if($LASTEXITCODE -ne 0) { throw 'Pixel conversion check build failed.' }
 & "$projectRoot\dist\PixelConversionChecks.exe"
 if($LASTEXITCODE -ne 0) { throw 'Pixel conversion checks failed.' }
+& cl.exe /nologo /std:c++20 /EHsc /O2 /MT "/I$cppwinrt" "/Fo$output\FrameProcessingBenchmark.obj" "/Fe$output\FrameProcessingBenchmark.exe" "$projectRoot\tests\FrameProcessingBenchmark.cpp" /link WindowsApp.lib
+if($LASTEXITCODE -ne 0) { throw 'Frame processing benchmark compilation failed.' }
+[IO.File]::Delete((Join-Path $output 'FrameProcessingBenchmark.obj'))
 & cl.exe /nologo /std:c++20 /EHsc /O2 /MT /DUNICODE /D_UNICODE "/I$cppwinrt" "/Fo$output\SmartViewReceiver.obj" "/Fe$output\SmartViewReceiver.exe" "$PSScriptRoot\SmartViewReceiver.cpp" /link /SUBSYSTEM:WINDOWS WindowsApp.lib Shell32.lib
 if($LASTEXITCODE -ne 0) { throw 'Smart View receiver compilation failed.' }
 [IO.File]::Delete((Join-Path $output 'SmartViewReceiver.obj'))
