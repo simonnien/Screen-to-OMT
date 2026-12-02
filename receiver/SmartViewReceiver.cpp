@@ -181,6 +181,7 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             auto pipe=OpenPipe(pipeName,GENERIC_WRITE);
             if(closing || token!=generation) { deferral.Complete(); co_return; }
             auto next=MediaPlayer();
+            next.RealTimePlayback(true);
             next.IsVideoFrameServerEnabled(true); next.IsMuted(true);
             next.VideoFrameAvailable([this,token](MediaPlayer const& source,auto const&) { OnFrame(source,token); });
             next.MediaFailed([this](auto const&,auto const&) { generation++; CloseVideo(); Report("ERROR:Miracast video decoding failed"); });
@@ -196,6 +197,7 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
                 uint8_t* bytes=nullptr; check_hresult(buffer.as<::Windows::Storage::Streams::IBufferByteAccess>()->Buffer(&bytes));
                 memcpy(bytes,zero.data(),zero.size()); blank.SoftwareBitmap().CopyFromBuffer(buffer);
                 lastNaturalWidth=lastNaturalHeight=0;
+                statsStart=std::chrono::steady_clock::now(); callbacks=0; completedFrames=0; readMs=convertMs=sendMs=0;
                 player=next;
             }
             next.Source(args.MediaSource()); next.Play(); Report("CONNECTED");
