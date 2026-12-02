@@ -4,7 +4,10 @@ import AppKit
 @MainActor struct NetworkPairView: View {
     @ObservedObject var input: InputModel
     @Environment(\.dismiss) private var dismiss
-    @State private var pairAddress="",pairCode="",connectAddress="",message=""
+    @State private var pairAddress=""
+    @State private var pairCode=""
+    @State private var connectAddress=""
+    @State private var message=""
     @State private var busy=false
     private let client=AndroidClient(paths:RuntimePaths())
     var body: some View {
@@ -45,7 +48,8 @@ import AppKit
 @MainActor struct InputView: View {
     @ObservedObject var input: InputModel
     @ObservedObject var model: MainModel
-    @State private var pairing=false,expanded=false
+    @State private var pairing=false
+    @State private var expanded=false
     var body: some View {
         GroupBox("輸入 \(input.id+1)") {
             HStack(alignment:.top,spacing:20) {

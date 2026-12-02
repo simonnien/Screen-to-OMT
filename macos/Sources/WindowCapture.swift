@@ -4,11 +4,13 @@ import CoreMedia
 import CoreVideo
 import CoreImage
 
-final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
+// Video state is confined to queue; callbacks are configured before start.
+final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let queue=DispatchQueue(label:"ScreenToOMT.capture",qos:.userInitiated)
     private let previewQueue=DispatchQueue(label:"ScreenToOMT.preview",qos:.userInitiated)
     private let previewSlot=DispatchSemaphore(value:1)
     private let context=CIContext(options:[.cacheIntermediates:false])
+    private let background=CGColor(gray:0,alpha:1)
     private var sender: UnsafeMutableRawPointer?
     private var stream: SCStream?
     private var heartbeat: DispatchSourceTimer?
@@ -37,7 +39,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         config.minimumFrameInterval=CMTime(value:1,timescale:Int32(requestedRate==0 ? 240 : requestedRate))
         config.pixelFormat=kCVPixelFormatType_32BGRA; config.queueDepth=3
         config.showsCursor=false; config.capturesAudio=false; config.scalesToFit=true
-        config.backgroundColor=CGColor(gray:0,alpha:1)
+        config.backgroundColor=background
         config.colorSpaceName=CGColorSpace.sRGB
         let capture=SCStream(filter:SCContentFilter(desktopIndependentWindow:window),configuration:config,delegate:self)
         try capture.addStreamOutput(self,type:.screen,sampleHandlerQueue:queue)

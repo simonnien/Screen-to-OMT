@@ -46,6 +46,7 @@ done
 lipo -create "$WORK/ScreenToOMT-arm64" "$WORK/ScreenToOMT-x86_64" -output "$APP/Contents/MacOS/ScreenToOMT"
 lipo "$APP/Contents/MacOS/ScreenToOMT" -verify_arch arm64 x86_64
 cp "$ROOT/macos/Info.plist" "$APP/Contents/Info.plist"
+python3 "$ROOT/macos/verify_bundle.py" "$APP"
 for item in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/Resources/Runtime/"*/adb "$APP/Contents/Resources/Runtime/"*/scrcpy; do
   codesign --force --sign - --timestamp=none "$item"
 done
