@@ -98,7 +98,7 @@ sealed class InputChannel {
         return "videoconvert ! videoscale add-borders=true ! video/x-raw,format=UYVY,width="+Width+",height="+Height+",pixel-aspect-ratio=1/1 ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! filesink location=//./pipe/"+PipeName+" buffer-mode=unbuffered sync=false";
     }
     public void Start(bool engine,IntPtr job) {
-        if(engine && UseSmartView) SmartView=new SmartViewSession(this);
+        if(engine && UseSmartView) SmartView=new SmartViewSession(this,root);
         Output=new OmtOutput(customName?Name:(Index==0?"Screen Input 1":"Screen Input 2")); Running=true; reader=Task.Run((Action)ReadLoop);
         blackPump=Task.Run(async delegate {
             while(Running) {
@@ -110,7 +110,7 @@ sealed class InputChannel {
             }
         });
         if(!engine) return;
-        if(UseSmartView) { SmartView.Start(); return; }
+        if(UseSmartView) { SmartView.Start(job); return; }
         if(CaptureHwnd!=IntPtr.Zero) { StartCapture(job); return; }
         string configName="input-"+Index+".uxplayrc";
         ConfigPath=Path.Combine(root,configName);

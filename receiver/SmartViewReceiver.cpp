@@ -1,8 +1,8 @@
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
+#include <map>
 #include <robuffer.h>
-#include <winrt/Windows.ApplicationModel.Activation.h>
-#include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Graphics.DirectX.h>
@@ -13,9 +13,6 @@
 #include <winrt/Windows.Media.Miracast.h>
 #include <winrt/Windows.Media.Playback.h>
 #include <winrt/Windows.Storage.Streams.h>
-#include <winrt/Windows.Storage.h>
-#include <winrt/Windows.UI.Core.h>
-#include <winrt/Windows.UI.ViewManagement.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -26,8 +23,6 @@
 #include "PixelConversion.h"
 
 using namespace winrt;
-using namespace winrt::Windows::ApplicationModel::Activation;
-using namespace winrt::Windows::ApplicationModel::Core;
 using namespace winrt::Windows::Foundation;
 using namespace winrt::Windows::Graphics::DirectX;
 using namespace winrt::Windows::Graphics::Imaging;
@@ -35,74 +30,42 @@ using namespace winrt::Windows::Media;
 using namespace winrt::Windows::Media::Miracast;
 using namespace winrt::Windows::Media::Playback;
 using namespace winrt::Windows::Storage::Streams;
-using namespace winrt::Windows::UI::Core;
 
-static void StartupStatus(std::string const& text) noexcept {
-    try {
-        auto path=winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path()+L"\\startup-status.txt";
-        winrt::handle file{CreateFile2(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,CREATE_ALWAYS,nullptr)};
-        if(file.get()!=INVALID_HANDLE_VALUE) { DWORD written; WriteFile(file.get(),text.data(),static_cast<DWORD>(text.size()),&written,nullptr); }
-        else file.detach();
-    } catch(...) {}
-}
-
-// A packaged CoreApplicationView is required by the Miracast receiver API.
+// The desktop API accepts a null view; a package and protocol registration are not required.
 // No Connect window or desktop screenshots are used in this media path.
-struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
-    CoreApplicationView view{nullptr};
-    CoreWindow window{nullptr};
+struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> {
+
+
     MiracastReceiver receiver{nullptr};
     MiracastReceiverSession session{nullptr};
     MiracastReceiverSettings original{nullptr};
     MediaPlayer player{nullptr};
     VideoFrame gpu{nullptr},software{nullptr},blank{nullptr};
     winrt::handle control,video;
+    winrt::handle stopped{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     std::mutex messages,frames;
-    std::atomic<bool> closing{false},started{false},starting{false};
+    std::atomic<bool> closing{false},starting{false};
     std::atomic<unsigned> generation{0};
     std::wstring pipeName,controlName,name;
     int width=1280,height=720,fps=60,lastNaturalWidth=0,lastNaturalHeight=0;
     std::chrono::steady_clock::time_point lastFrame{};
     bool settingsChanged=false;
 
-    IFrameworkView CreateView() { return *this; }
-    void Initialize(CoreApplicationView const& applicationView) {
-        StartupStatus("VIEW_INITIALIZED");
-        view=applicationView;
-        view.Activated([this](auto const&,IActivatedEventArgs const& args) {
-            StartupStatus("PROTOCOL_ACTIVATED");
-            window.Activate();
-            if(args.Kind()!=ActivationKind::Protocol || started.exchange(true)) return;
-            try {
-                auto uri=args.as<ProtocolActivatedEventArgs>().Uri();
-                if(uri.Host()!=L"start") throw hresult_error(E_INVALIDARG,L"Invalid activation host");
-                auto query=uri.QueryParsed();
-                pipeName=query.GetFirstValueByName(L"pipe");
-                controlName=query.GetFirstValueByName(L"control");
-                name=query.GetFirstValueByName(L"name");
-                width=std::stoi(std::wstring(query.GetFirstValueByName(L"width")));
-                height=std::stoi(std::wstring(query.GetFirstValueByName(L"height")));
-                fps=std::stoi(std::wstring(query.GetFirstValueByName(L"fps")));
-                if(!ValidPipe(pipeName,L"LOCAL\\WirelessScreenVideo-")) throw hresult_error(E_INVALIDARG,L"Invalid video pipe");
-                if(!ValidPipe(controlName,L"LOCAL\\WirelessScreenControl-")) throw hresult_error(E_INVALIDARG,L"Invalid control pipe");
-                if(name.empty() || name.size()>40 || !((width==960 && height==540)||(width==1280 && height==720)||(width==1920 && height==1080)) ||
-                    !(fps==0 || fps==30 || fps==60)) throw hresult_error(E_INVALIDARG,L"Invalid video settings");
-                for(wchar_t c:name) if(c<32) throw hresult_invalid_argument();
-                StartupStatus("ACTIVATION_VALIDATED");
-                try { winrt::Windows::UI::ViewManagement::ApplicationView::GetForCurrentView().Title(L"Smart View — "+name); } catch(...) {}
-                Start();
-            } catch(hresult_error const& error) { StartupStatus("ACTIVATION_ERROR:"+to_string(error.message())); Shutdown(); }
-            catch(...) { StartupStatus("ACTIVATION_ERROR:invalid arguments"); Shutdown(); }
-        });
+    void Configure(PWSTR commandLine) {
+        int count=0; auto values=CommandLineToArgvW(commandLine,&count);
+        if(!values) throw hresult_invalid_argument();
+        try {
+            std::map<std::wstring,std::wstring> options;
+            for(int i=0;i+1<count;i+=2) options[values[i]]=values[i+1];
+            pipeName=options.at(L"--pipe"); controlName=options.at(L"--control"); name=options.at(L"--name");
+            width=std::stoi(options.at(L"--width")); height=std::stoi(options.at(L"--height")); fps=std::stoi(options.at(L"--fps"));
+            if(!ValidPipe(pipeName,L"LOCAL\\WirelessScreenVideo-") || !ValidPipe(controlName,L"LOCAL\\WirelessScreenControl-") ||
+                name.empty() || name.size()>40 || !((width==960 && height==540)||(width==1280 && height==720)||(width==1920 && height==1080)) ||
+                !(fps==0 || fps==30 || fps==60)) throw hresult_invalid_argument();
+            for(wchar_t c:name) if(c<32 || c==L'"' || c==L'\\') throw hresult_invalid_argument();
+        } catch(...) { LocalFree(values); throw; }
+        LocalFree(values);
     }
-    void SetWindow(CoreWindow const& value) {
-        StartupStatus("WINDOW_READY");
-        window=value;
-        window.Closed([this](auto const&,auto const&) { Shutdown(); });
-    }
-    void Load(hstring const&) {}
-    void Run() { window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit); }
-    void Uninitialize() {}
     static bool ValidPipe(std::wstring const& value,std::wstring const& prefix) {
         if(value.rfind(prefix,0)!=0 || value.size()>160 || value.size()<prefix.size()+32) return false;
         for(size_t i=prefix.size();i<value.size();i++)
@@ -139,7 +102,7 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
         co_await resume_background();
         try {
             control=OpenPipe(controlName,GENERIC_READ|GENERIC_WRITE);
-            StartupStatus("CONTROL_CONNECTED");
+
             ReadCommands();
             receiver=MiracastReceiver();
             auto status=co_await receiver.GetStatusAsync();
@@ -154,7 +117,7 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
             auto applied=co_await receiver.DisconnectAllAndApplySettingsAsync(settings);
             if(applied.Status()!=MiracastReceiverApplySettingsStatus::Success) throw hresult_error(E_ACCESSDENIED,L"Cannot configure Miracast receiver");
             settingsChanged=true;
-            session=co_await receiver.CreateSessionAsync(view);
+            session=co_await receiver.CreateSessionAsync(nullptr);
             session.MaxSimultaneousConnections(1);
             session.ConnectionCreated([this](auto const&,MiracastReceiverConnectionCreatedEventArgs const& args) {
                 auto pin=args.Pin();
@@ -165,9 +128,9 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
             session.Disconnected([this](auto const&,auto const&) { generation++; CloseVideo(); Report("DISCONNECTED"); });
             auto result=co_await session.StartAsync();
             if(result.Status()!=MiracastReceiverSessionStartStatus::Success) throw hresult_error(E_FAIL,L"Miracast session failed to start");
-            if(!closing) { StartupStatus("LISTENING"); Report("LISTENING"); }
+            if(!closing) Report("LISTENING");
         } catch(hresult_error const& error) {
-            char text[64]; sprintf_s(text,"RECEIVER_ERROR:0x%08X",static_cast<unsigned>(error.code())); StartupStatus(text);
+
             Report("ERROR:"+to_string(error.message())); Shutdown();
         }
         catch(...) { Report("ERROR:Receiver initialization failed"); Shutdown(); }
@@ -260,20 +223,17 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
                 if(current.FriendlyName()==name) co_await receiver.DisconnectAllAndApplySettingsAsync(original);
             }
         } catch(...) { Report("ERROR:Restore Miracast settings manually in Windows settings"); }
-        try { co_await window.Dispatcher().RunAsync(CoreDispatcherPriority::Normal,[]{ CoreApplication::Exit(); }); } catch(...) {}
+        SetEvent(stopped.get());
     }
 };
 
-int __stdcall wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
+int __stdcall wWinMain(HINSTANCE,HINSTANCE,PWSTR commandLine,int) {
     try {
-        // CoreApplication creates its own UI view thread; its entry thread is MTA.
         init_apartment();
-        StartupStatus("ENTRY_INITIALIZED");
-        CoreApplication::Run(make<Receiver>());
+        auto app=make_self<Receiver>();
+        app->Configure(commandLine);
+        app->Start();
+        WaitForSingleObject(app->stopped.get(),INFINITE);
         return 0;
-    } catch(...) {
-        char text[64]; sprintf_s(text,"STARTUP_ERROR:0x%08X",static_cast<unsigned>(to_hresult()));
-        StartupStatus(text);
-        return 1;
-    }
+    } catch(...) { return 1; }
 }

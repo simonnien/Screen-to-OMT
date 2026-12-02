@@ -64,12 +64,11 @@ static class BlackFrameChecks {
         await CheckMaximum(root);
     }
     static void CheckDirectPipePermissions() {
-        var package=new SecurityIdentifier("S-1-15-2-1234-5678-9012-3456-7890-1234-5678");
-        var security=SmartViewSession.CreatePipeSecurity(package);
+        var security=SmartViewSession.CreatePipeSecurity();
         var rules=security.GetAccessRules(true,true,typeof(SecurityIdentifier));
-        if(rules.Count!=2 || !security.AreAccessRulesProtected) throw new Exception("Direct receiver pipe has unexpected access rules");
+        if(rules.Count!=1 || !security.AreAccessRulesProtected) throw new Exception("Direct receiver pipe has unexpected access rules");
         foreach(PipeAccessRule rule in rules) {
-            if(!rule.IdentityReference.Equals(package) && !rule.IdentityReference.Equals(WindowsIdentity.GetCurrent().User))
+            if(!rule.IdentityReference.Equals(WindowsIdentity.GetCurrent().User))
                 throw new Exception("Direct pipe permits an unrelated identity");
         }
         string pipeName="LOCAL\\WirelessScreenControl-"+Guid.NewGuid().ToString("N");
@@ -81,7 +80,7 @@ static class BlackFrameChecks {
                 if(server.ReadByte()!=42) throw new Exception("Direct LOCAL pipe did not transfer data");
             }
         }
-        Console.WriteLine("PASS: protected LOCAL pipe creation, package/user ACL, current-user IPC");
+        Console.WriteLine("PASS: protected LOCAL pipe creation, current-user-only ACL and IPC");
     }
     static async Task CheckMaximum(string root) {
         var input=new InputChannel(root,82,"","Maximum test",960,540,0);
