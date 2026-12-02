@@ -13,6 +13,7 @@
 #include <winrt/Windows.Media.Miracast.h>
 #include <winrt/Windows.Media.Playback.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Storage.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <algorithm>
@@ -36,6 +37,15 @@ using namespace winrt::Windows::Media::Playback;
 using namespace winrt::Windows::Storage::Streams;
 using namespace winrt::Windows::UI::Core;
 
+static void StartupStatus(std::string const& text) noexcept {
+    try {
+        auto path=winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path()+L"\\startup-status.txt";
+        winrt::handle file{CreateFile2(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,CREATE_ALWAYS,nullptr)};
+        if(file.get()!=INVALID_HANDLE_VALUE) { DWORD written; WriteFile(file.get(),text.data(),static_cast<DWORD>(text.size()),&written,nullptr); }
+        else file.detach();
+    } catch(...) {}
+}
+
 // A packaged CoreApplicationView is required by the Miracast receiver API.
 // No Connect window or desktop screenshots are used in this media path.
 struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
@@ -57,8 +67,10 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
 
     IFrameworkView CreateView() { return *this; }
     void Initialize(CoreApplicationView const& applicationView) {
+        StartupStatus("VIEW_INITIALIZED");
         view=applicationView;
         view.Activated([this](auto const&,IActivatedEventArgs const& args) {
+            StartupStatus("PROTOCOL_ACTIVATED");
             window.Activate();
             if(args.Kind()!=ActivationKind::Protocol || started.exchange(true)) return;
             try {
@@ -81,6 +93,7 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
         });
     }
     void SetWindow(CoreWindow const& value) {
+        StartupStatus("WINDOW_READY");
         window=value;
         window.Closed([this](auto const&,auto const&) { Shutdown(); });
     }
@@ -243,7 +256,15 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
 };
 
 int __stdcall wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
-    init_apartment(apartment_type::single_threaded);
-    CoreApplication::Run(make<Receiver>());
-    return 0;
+    try {
+        // CoreApplication creates its own UI view thread; its entry thread is MTA.
+        init_apartment();
+        StartupStatus("ENTRY_INITIALIZED");
+        CoreApplication::Run(make<Receiver>());
+        return 0;
+    } catch(...) {
+        char text[64]; sprintf_s(text,"STARTUP_ERROR:0x%08X",static_cast<unsigned>(to_hresult()));
+        StartupStatus(text);
+        return 1;
+    }
 }
