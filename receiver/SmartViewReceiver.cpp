@@ -75,7 +75,7 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
             if(args.Kind()!=ActivationKind::Protocol || started.exchange(true)) return;
             try {
                 auto uri=args.as<ProtocolActivatedEventArgs>().Uri();
-                if(uri.Host()!=L"start") throw hresult_invalid_argument();
+                if(uri.Host()!=L"start") throw hresult_error(E_INVALIDARG,L"Invalid activation host");
                 auto query=uri.QueryParsed();
                 pipeName=query.GetFirstValueByName(L"pipe");
                 controlName=query.GetFirstValueByName(L"control");
@@ -83,13 +83,16 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
                 width=std::stoi(std::wstring(query.GetFirstValueByName(L"width")));
                 height=std::stoi(std::wstring(query.GetFirstValueByName(L"height")));
                 fps=std::stoi(std::wstring(query.GetFirstValueByName(L"fps")));
-                if(!ValidPipe(pipeName,L"LOCAL\\WirelessScreenVideo-") || !ValidPipe(controlName,L"LOCAL\\WirelessScreenControl-") ||
-                    name.empty() || name.size()>40 || !((width==960 && height==540)||(width==1280 && height==720)||(width==1920 && height==1080)) ||
-                    !(fps==0 || fps==30 || fps==60)) throw hresult_invalid_argument();
+                if(!ValidPipe(pipeName,L"LOCAL\\WirelessScreenVideo-")) throw hresult_error(E_INVALIDARG,L"Invalid video pipe");
+                if(!ValidPipe(controlName,L"LOCAL\\WirelessScreenControl-")) throw hresult_error(E_INVALIDARG,L"Invalid control pipe");
+                if(name.empty() || name.size()>40 || !((width==960 && height==540)||(width==1280 && height==720)||(width==1920 && height==1080)) ||
+                    !(fps==0 || fps==30 || fps==60)) throw hresult_error(E_INVALIDARG,L"Invalid video settings");
                 for(wchar_t c:name) if(c<32) throw hresult_invalid_argument();
-                winrt::Windows::UI::ViewManagement::ApplicationView::GetForCurrentView().Title(L"Smart View — "+name);
+                StartupStatus("ACTIVATION_VALIDATED");
+                try { winrt::Windows::UI::ViewManagement::ApplicationView::GetForCurrentView().Title(L"Smart View — "+name); } catch(...) {}
                 Start();
-            } catch(...) { Shutdown(); }
+            } catch(hresult_error const& error) { StartupStatus("ACTIVATION_ERROR:"+to_string(error.message())); Shutdown(); }
+            catch(...) { StartupStatus("ACTIVATION_ERROR:invalid arguments"); Shutdown(); }
         });
     }
     void SetWindow(CoreWindow const& value) {
@@ -108,12 +111,14 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
     }
     winrt::handle OpenPipe(std::wstring const& name,DWORD access) {
         std::wstring path=L"\\\\.\\pipe\\"+name;
+        DWORD lastError=ERROR_PIPE_NOT_CONNECTED;
         for(int attempt=0;attempt<100 && !closing;attempt++) {
             HANDLE handle=CreateFile2(path.c_str(),access,0,OPEN_EXISTING,nullptr);
             if(handle!=INVALID_HANDLE_VALUE) return winrt::handle{handle};
+            lastError=GetLastError();
             Sleep(50);
         }
-        throw hresult_error(HRESULT_FROM_WIN32(ERROR_PIPE_NOT_CONNECTED));
+        throw hresult_error(HRESULT_FROM_WIN32(lastError));
     }
     static bool WriteAll(HANDLE pipe,void const* data,size_t length) {
         auto bytes=static_cast<unsigned char const*>(data);
@@ -134,6 +139,7 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
         co_await resume_background();
         try {
             control=OpenPipe(controlName,GENERIC_READ|GENERIC_WRITE);
+            StartupStatus("CONTROL_CONNECTED");
             ReadCommands();
             receiver=MiracastReceiver();
             auto status=co_await receiver.GetStatusAsync();
@@ -159,8 +165,11 @@ struct Receiver : implements<Receiver,IFrameworkViewSource,IFrameworkView> {
             session.Disconnected([this](auto const&,auto const&) { generation++; CloseVideo(); Report("DISCONNECTED"); });
             auto result=co_await session.StartAsync();
             if(result.Status()!=MiracastReceiverSessionStartStatus::Success) throw hresult_error(E_FAIL,L"Miracast session failed to start");
-            if(!closing) Report("LISTENING");
-        } catch(hresult_error const& error) { Report("ERROR:"+to_string(error.message())); Shutdown(); }
+            if(!closing) { StartupStatus("LISTENING"); Report("LISTENING"); }
+        } catch(hresult_error const& error) {
+            char text[64]; sprintf_s(text,"RECEIVER_ERROR:0x%08X",static_cast<unsigned>(error.code())); StartupStatus(text);
+            Report("ERROR:"+to_string(error.message())); Shutdown();
+        }
         catch(...) { Report("ERROR:Receiver initialization failed"); Shutdown(); }
         starting=false;
     }
