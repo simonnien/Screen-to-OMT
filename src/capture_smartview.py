@@ -2,11 +2,15 @@
 import argparse
 import json
 import time
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cv2
 import numpy as np
 from windows_capture import WindowsCapture
+from capture_timing import FrameLimiter
 
 
 def make_frame(bgra, output_width=1280, output_height=720):
@@ -39,15 +43,13 @@ def run():
     # newer Windows versions and breaks otherwise-supported Windows 10 PCs.
     capture = WindowsCapture(cursor_capture=False, draw_border=None,
                              monitor_index=None, window_hwnd=args.hwnd)
-    last_frame = 0.0
+    limiter = FrameLimiter(args.fps)
     with open("\\\\.\\pipe\\" + args.pipe, "wb", buffering=0) as output:
         @capture.event
         def on_frame_arrived(frame, capture_control):
-            nonlocal last_frame
             now = time.monotonic()
-            if args.fps and now - last_frame < 1 / args.fps:
+            if not limiter.accept(now):
                 return
-            last_frame = now
             data = make_frame(frame.frame_buffer, args.width, args.height)
             view = memoryview(data)
             while view:

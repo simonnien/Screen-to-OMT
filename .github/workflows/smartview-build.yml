@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/android-smart-view]
-    paths: ['receiver/**', 'src/**', 'build.ps1', '.github/workflows/smartview-build.yml']
+    paths: ['receiver/**', 'src/**', 'tests/**', 'build.ps1', '.github/workflows/smartview-build.yml']
 permissions:
   contents: read
 jobs:
@@ -17,6 +17,9 @@ jobs:
       - name: Build native Miracast receiver
         shell: powershell
         run: .\receiver\build-receiver.ps1
+      - name: Check Android input selection and validation
+        shell: powershell
+        run: .\tests\run-scrcpy-checks.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: SmartViewReceiver-windows-x64-test

@@ -73,6 +73,8 @@ sealed class InputChannel {
     public IntPtr CaptureHwnd;
     public readonly bool UseSmartView;
     public SmartViewSession SmartView;
+    public string ScrcpySerial;
+    public ScrcpySession Scrcpy;
     NamedPipeServerStream pipe;
     Task reader,blackPump;
     readonly object outputLock=new object();
@@ -222,6 +224,7 @@ sealed class InputChannel {
         }
         if(pipe!=null) { try { pipe.Dispose(); } catch(ObjectDisposedException) {} }
         if(SmartView!=null) { await SmartView.Stop(); SmartView=null; }
+        if(Scrcpy!=null) { await Scrcpy.Stop(); Scrcpy=null; }
         if(reader!=null) { await reader; reader=null; }
         if(blackPump!=null) { await blackPump; blackPump=null; }
         if(Output!=null) {

@@ -42,6 +42,8 @@ static class BlackFrameChecks {
             NamedPipeClientStream a=null,b=null;
             try {
                 a=Connect(first); b=Connect(second);
+                // Wait for OMT receiver handshakes before sending a one-off static frame.
+                Expect(rx,width,height,16); Expect(other,960,540,16);
                 Write(a,width,height,170); Write(b,960,540,90);
                 Expect(rx,width,height,170); Expect(other,960,540,90);
                 // A static screen must remain visible while its pipe is open.

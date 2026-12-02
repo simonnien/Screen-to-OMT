@@ -21,6 +21,8 @@ sealed class InputRow {
     public readonly TextBox Password=new TextBox {Left=175,Top=65,Width=220,UseSystemPasswordChar=true,MaxLength=64};
     public readonly Label Help=new Label {Left=20,Top=108,Width=600,Height=42};
     public readonly Button Refresh=new Button {Left=540,Top=103,Width=90,Height=30,Text="更新清單"};
+    public readonly Button Network=new Button {Left=305,Top=65,Width=115,Height=30,Text="網路配對"};
+    public int SourceRequest;
     public readonly Button Start=new Button {Left=20,Top=220,Width=100,Height=32,Text="開始"};
     public readonly Button Stop=new Button {Left=130,Top=220,Width=100,Height=32,Text="停止",Enabled=false};
     public readonly Button Inspect=new Button {Left=240,Top=220,Width=110,Height=32,Text="放大預覽"};
@@ -41,10 +43,10 @@ sealed class InputRow {
             new Label{Left=220,Top=167,Width=45,Text="幀率"},Rate,new Label{Left=400,Top=167,Width=50,Text="預覽"},PreviewQuality});
         Panel.Text="輸入 "+(index+1); Name.Text="Screen Input "+(index+1);
         Type.Items.AddRange(new object[]{"Apple（AirPlay）","Android","Windows"}); Type.SelectedIndex=0;
-        Method.Items.AddRange(new object[]{"無線顯示器視窗","其他程式視窗擷取","Smart View 直接接收"}); Method.SelectedIndex=0;
+        Method.Items.AddRange(new object[]{"無線顯示器視窗","其他程式視窗擷取","Smart View 直接接收","scrcpy USB","scrcpy 網路"}); Method.SelectedIndex=0;
         Panel.Controls.AddRange(new Control[]{new Label{Left=20,Top=28,Width=55,Text="名稱"},Name,
             new Label{Left=350,Top=28,Width=50,Text="裝置"},Type,Method,WindowLabel,Window,Refresh,
-            UsePassword,Password,Help,Start,Stop,Inspect,Status,Preview});
+            UsePassword,Password,Help,Network,Start,Stop,Inspect,Status,Preview});
     }
     public void SetImage(Bitmap image) {
         Image old=Preview.Image; Preview.Image=image; if(old!=null) old.Dispose();
@@ -122,7 +124,7 @@ sealed class ScreenToOmt : Form {
         for(int i=0;i<rows.Length;i++) {
             int index=i; var row=rows[i]=new InputRow(i); list.Controls.Add(row.Panel);
             row.Type.SelectedIndexChanged+=delegate {
-                if(!loading) row.Method.SelectedIndex=row.Type.SelectedIndex==1?2:row.Method.SelectedIndex==2?0:row.Method.SelectedIndex;
+                if(!loading) row.Method.SelectedIndex=row.Type.SelectedIndex==1?2:row.Method.SelectedIndex>=2?0:row.Method.SelectedIndex;
                 UpdateRows(); RefreshWindows(index); SavePreferences();
             };
             row.Method.SelectedIndexChanged+=delegate { UpdateRows(); RefreshWindows(index); SavePreferences(); };
@@ -132,6 +134,7 @@ sealed class ScreenToOmt : Form {
             row.Rate.SelectedIndexChanged+=delegate { SavePreferences(); };
             row.PreviewQuality.SelectedIndexChanged+=delegate { SavePreferences(); };
             row.Refresh.Click+=delegate { RefreshWindows(index); };
+            row.Network.Click+=delegate { using(var dialog=new AndroidNetworkDialog(root)) { dialog.ShowDialog(this); } RefreshWindows(index); };
             row.Start.Click+=async delegate { await StartOne(index,true); };
             row.Stop.Click+=async delegate { await StopOne(index); };
             row.Inspect.Click+=delegate { row.InspectImage(); };
@@ -171,18 +174,37 @@ sealed class ScreenToOmt : Form {
             row.UsePassword.Visible=row.Password.Visible=apple;
             row.Method.Visible=row.Window.Visible=row.Refresh.Visible=row.WindowLabel.Visible=!apple;
             bool direct=!apple && row.Type.SelectedIndex==1 && row.Method.SelectedIndex==2;
+            bool scrcpy=!apple && row.Type.SelectedIndex==1 && row.Method.SelectedIndex>=3;
+            row.Network.Visible=scrcpy && row.Method.SelectedIndex==4; row.Network.Enabled=editable;
+            row.WindowLabel.Text=scrcpy?"設備":"視窗";
             if(direct) row.Window.Visible=row.Refresh.Visible=row.WindowLabel.Visible=false;
             row.UsePassword.Enabled=editable; row.Password.Enabled=editable && row.UsePassword.Checked;
             row.Method.Enabled=row.Window.Enabled=row.Refresh.Enabled=editable;
-            row.Help.Visible=apple || direct;
+            row.Help.Visible=apple || direct || scrcpy;
+            row.Help.Top=scrcpy?140:108; row.Help.Height=scrcpy?21:42;
             row.Help.Text=direct?"先將 Windows「投影到此電腦」設為永遠關閉，再按開始。\n手機 Smart View 選此路名稱；配對 PIN 顯示在下方。":
                 "密碼為 8–64 位英數／符號，不會儲存。\nAndroid／Windows 的投影 PIN 另由 Windows 設定。";
+            if(scrcpy) row.Help.Text=row.Method.SelectedIndex==3?"USB：解鎖手機並允許 USB 偵錯，再更新清單。":"網路：先按網路配對完成連線，再更新清單。";
             row.Start.Enabled=editable; row.Stop.Enabled=inputs[i]!=null && !AnyBusy() && !allBusy;
         }
         status.Text=running?"各路獨立輸出中；FreeShow 的 OMT 清單選取各路名稱。":"選擇裝置、來源和畫質，再按單路開始或全部開始。";
     }
-    void RefreshWindows(int index) {
-        var row=rows[index]; if(row.Type.SelectedIndex==0 || row.Method.SelectedIndex==2) return;
+    async void RefreshWindows(int index) {
+        var row=rows[index]; int request=++row.SourceRequest;
+        if(row.Type.SelectedIndex==0 || row.Method.SelectedIndex==2) return;
+        if(row.Type.SelectedIndex==1 && row.Method.SelectedIndex>=3) {
+            var oldDevice=row.Window.SelectedItem as AndroidDevice;
+            int method=row.Method.SelectedIndex; row.Window.Items.Clear();
+            try {
+                var devices=await new AdbClient(root).Devices();
+                if(request!=row.SourceRequest || IsDisposed) return;
+                foreach(var device in devices) if(device.Network==(method==4)) row.Window.Items.Add(device);
+                if(oldDevice!=null) for(int n=0;n<row.Window.Items.Count;n++) if(((AndroidDevice)row.Window.Items[n]).Serial==oldDevice.Serial) row.Window.SelectedIndex=n;
+                if(row.Window.SelectedIndex<0 && row.Window.Items.Count==1) row.Window.SelectedIndex=0;
+                if(inputs[index]==null) row.Status.Text=row.Window.Items.Count==0?"未找到設備，請檢查授權／連線後更新。":"選擇設備後按開始。";
+            } catch(Exception error) { if(request==row.SourceRequest && !IsDisposed) row.Status.Text=error.Message; }
+            return;
+        }
         var old=row.Window.SelectedItem as WindowSources.WindowChoice;
         row.Window.Items.Clear();
         foreach(var item in WindowSources.GetReceiverWindows(Handle,row.Method.SelectedIndex==1)) {
@@ -220,20 +242,34 @@ sealed class ScreenToOmt : Form {
                 throw new ArgumentException("輸入名稱不能重複："+name);
             bool apple=row.Type.SelectedIndex==0;
             bool direct=row.Type.SelectedIndex==1 && row.Method.SelectedIndex==2;
-            if(!apple && row.Type.SelectedIndex!=1 && row.Method.SelectedIndex==2) throw new ArgumentException("直接接收目前先提供 Android／Samsung 測試，Windows 請選視窗擷取。");
+            bool scrcpy=row.Type.SelectedIndex==1 && row.Method.SelectedIndex>=3;
+            if(!apple && row.Type.SelectedIndex!=1 && row.Method.SelectedIndex>=2) throw new ArgumentException("此接收方式適用 Android，Windows 請選視窗擷取。");
             string secret=apple && row.UsePassword.Checked?row.Password.Text:"";
             if(apple && row.UsePassword.Checked) WindowSources.ValidatePassword(secret);
             var selected=row.Window.SelectedItem as WindowSources.WindowChoice;
-            if(!apple && !direct && selected==null) throw new ArgumentException("請先選取輸入 "+(index+1)+" 的擷取視窗，再按開始。");
-            if(!apple && row.Method.SelectedIndex!=1)
-                for(int i=0;i<4;i++) if(i!=index && inputs[i]!=null && rows[i].Type.SelectedIndex!=0 && rows[i].Method.SelectedIndex!=1)
+            var device=row.Window.SelectedItem as AndroidDevice;
+            if(scrcpy) {
+                if(device==null) throw new ArgumentException("請先更新清單並選取 Android 設備。");
+                var connected=await new AdbClient(root).Devices();
+                if(!connected.Exists(d=>d.Serial==device.Serial && d.State=="device" && d.Network==(row.Method.SelectedIndex==4)))
+                    throw new ArgumentException("設備尚未授權或已離線。請解鎖手機、允許偵錯，再更新清單。");
+                for(int n=0;n<4;n++) if(n!=index && inputs[n]!=null && inputs[n].ScrcpySerial==device.Serial) throw new ArgumentException("該設備已用於其他輸入。");
+            }
+            if(!apple && !direct && !scrcpy && selected==null) throw new ArgumentException("請先選取輸入 "+(index+1)+" 的擷取視窗，再按開始。");
+            if(!apple && row.Method.SelectedIndex<=2 && row.Method.SelectedIndex!=1)
+                for(int i=0;i<4;i++) if(i!=index && inputs[i]!=null && rows[i].Type.SelectedIndex!=0 && rows[i].Method.SelectedIndex<=2 && rows[i].Method.SelectedIndex!=1)
                     throw new ArgumentException("目前一次使用一個 Miracast 接收來源；其他路請選其他程式視窗擷取。");
-            if(!apple && !direct && !IsWindow(selected.Handle)) throw new ArgumentException("選取的視窗已關閉，請更新清單。");
+            if(!apple && !direct && !scrcpy && !IsWindow(selected.Handle)) throw new ArgumentException("選取的視窗已關閉，請更新清單。");
             EnsureSession();
             if(engines && apple && receiverSettings==null) receiverSettings=new ReceiverArgumentsLease(root);
             int[] widths={960,1280,1920},heights={540,720,1080};
             channel=new InputChannel(root,index,secret,name,widths[row.Quality.SelectedIndex],heights[row.Quality.SelectedIndex],row.Rate.SelectedIndex==0?30:row.Rate.SelectedIndex==1?60:0,direct);
-            if(!apple && !direct) channel.CaptureHwnd=selected.Handle;
+            if(scrcpy) {
+                channel.ScrcpySerial=device.Serial;
+                channel.Scrcpy=new ScrcpySession(root,device.Serial,channel.Width,channel.Height,channel.Fps);
+                row.Status.Text="正在開啟手機畫面…";
+                channel.CaptureHwnd=await channel.Scrcpy.Start(job);
+            } else if(!apple && !direct) channel.CaptureHwnd=selected.Handle;
             channel.Start(engines,job);
             inputs[index]=channel;
             previous[index]=0; row.Status.Text="已開始，等待畫面"; SavePreferences();
@@ -258,7 +294,7 @@ sealed class ScreenToOmt : Form {
         finally { row.Busy=false; UpdateRows(); }
     }
     Task ReleaseUnusedSession() {
-        bool apple=false; foreach(var input in inputs) if(input!=null && input.CaptureHwnd==IntPtr.Zero && !input.UseSmartView) apple=true;
+        bool apple=false; foreach(var input in inputs) if(input!=null && input.CaptureHwnd==IntPtr.Zero && !input.UseSmartView && input.ScrcpySerial==null) apple=true;
         if(!apple && receiverSettings!=null) { receiverSettings.Restore(); receiverSettings=null; }
         if(AnyInput()) return Task.FromResult(0);
         running=false;
@@ -301,7 +337,7 @@ sealed class ScreenToOmt : Form {
         for(int i=0;i<4;i++) {
             var input=inputs[i]; if(input==null || rows[i].Busy) continue;
             bool exited=false;
-            try { exited=input.Receiver!=null && input.Receiver.HasExited; } catch(InvalidOperationException) { exited=true; }
+            try { exited=(input.Receiver!=null && input.Receiver.HasExited) || (input.Scrcpy!=null && input.Scrcpy.HasExited); } catch(InvalidOperationException) { exited=true; }
             if(exited || input.Error!=null) {
                 input.MarkDisconnected();
                 rows[i].SetImage(null); rows[i].Status.Text=input.Error??"來源已中斷，請停止後重啟"; continue;
@@ -324,7 +360,8 @@ sealed class ScreenToOmt : Form {
                 var row=rows[index]; row.Name.Text=item.GetAttribute("name");
                 string type=item.GetAttribute("type");
                 row.Type.SelectedIndex=type=="Windows"?2:(type=="Android" || type=="Samsung")?1:0;
-                row.Method.SelectedIndex=item.GetAttribute("capture")=="smartview"?2:item.GetAttribute("capture")=="program"?1:0;
+                string capture=item.GetAttribute("capture");
+                row.Method.SelectedIndex=capture=="scrcpy-usb"?3:capture=="scrcpy-network"?4:capture=="smartview"?2:capture=="program"?1:0;
                 row.UsePassword.Checked=item.GetAttribute("passwordEnabled")=="true";
                 int value;
                 if(int.TryParse(item.GetAttribute("quality"),out value) && value>=0 && value<=2) row.Quality.SelectedIndex=value;
@@ -337,11 +374,12 @@ sealed class ScreenToOmt : Form {
         if(loading) return;
         try {
             Directory.CreateDirectory(Path.Combine(root,"state"));
+            Directory.CreateDirectory(Path.GetDirectoryName(PreferencesPath));
             var doc=new XmlDocument(); var settings=doc.CreateElement("Inputs"); settings.SetAttribute("count",inputCount.Value.ToString()); doc.AppendChild(settings);
             for(int i=0;i<4;i++) {
                 var row=rows[i]; var item=doc.CreateElement("Input"); item.SetAttribute("index",i.ToString()); item.SetAttribute("name",row.Name.Text);
                 item.SetAttribute("type",row.Type.SelectedIndex==0?"AirPlay":row.Type.SelectedIndex==1?"Android":"Windows");
-                item.SetAttribute("capture",row.Method.SelectedIndex==2?"smartview":row.Method.SelectedIndex==1?"program":"wireless");
+                item.SetAttribute("capture",row.Method.SelectedIndex==4?"scrcpy-network":row.Method.SelectedIndex==3?"scrcpy-usb":row.Method.SelectedIndex==2?"smartview":row.Method.SelectedIndex==1?"program":"wireless");
                 item.SetAttribute("quality",row.Quality.SelectedIndex.ToString());
                 item.SetAttribute("fps",row.Rate.SelectedIndex==0?"30":row.Rate.SelectedIndex==1?"60":"auto");
                 item.SetAttribute("previewQuality",row.PreviewQuality.SelectedIndex.ToString());

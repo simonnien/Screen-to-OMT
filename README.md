@@ -7,6 +7,7 @@
 - 1～4 路輸入，各自命名、開始、停止，也可全部開始或停止。
 - Apple AirPlay 接收，各路可選擇是否設定密碼。
 - Android／Windows 可擷取 Windows 無線顯示器接收視窗，或手動選取其他程式視窗。
+- Android 提供 [scrcpy USB／網路輸入](docs/ANDROID_SCRCPY.md)，可選設備及網路配對，自動擷取該路 scrcpy 畫面至 OMT；需要手機偵錯授權。
 - Android 另提供 [Samsung Smart View 直接接收測試版](docs/SMART_VIEW.md)，使用桌面 Miracast 元件，不需要手機 App、開發人員模式或應用程式註冊。
 - 各路獨立發布 OMT 來源，預設名稱為 `Screen Input 1` 等。
 - 540p、720p、1080p；30 fps、60 fps 或最大模式。

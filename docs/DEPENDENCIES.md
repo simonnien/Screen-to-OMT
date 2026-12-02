@@ -40,3 +40,9 @@ Lib\site-packages
 Python 可從 [python.org](https://www.python.org/downloads/windows/) 取得；各套件可從 [PyPI](https://pypi.org/) 取得。
 
 `src/capture_smartview.py` 是執行時必需檔案，需與 EXE 一起更新。
+
+## Android scrcpy
+
+執行 `tools/install-scrcpy.ps1`，或從官方 scrcpy 5.0.1 Windows x64 發行包將全部檔案放入 `vendor/scrcpy`。包含 scrcpy.exe、scrcpy-server、adb.exe、相依 DLL 及 LICENSE.txt。不要只複製 EXE。
+
+scrcpy USB／網路輸入也使用上述 Python 視窗擷取元件；`src/capture_timing.py` 需與 `src/capture_smartview.py` 一起更新。手機授權及配對見 [Android 使用說明](ANDROID_SCRCPY.md)。
