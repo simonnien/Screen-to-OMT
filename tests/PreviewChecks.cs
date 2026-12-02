@@ -1,0 +1,51 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Reflection;
+using System.Windows.Forms;
+
+static class PreviewChecks {
+    [STAThread] static int Main() {
+        try { Run(); return 0; }
+        catch(Exception error) { Console.Error.WriteLine(error.Message); return 1; }
+    }
+    static void Run() {
+        using(var form=new ScreenToOmt()) {
+            var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var inputs=(InputChannel[])typeof(ScreenToOmt).GetField("inputs",flags).GetValue(form);
+            var rows=(InputRow[])typeof(ScreenToOmt).GetField("rows",flags).GetValue(form);
+            var input=new InputChannel(AppDomain.CurrentDomain.BaseDirectory,0,"","Preview fixture",1280,720,60);
+            for(int p=1;p<input.Latest.Length;p+=2) input.Latest[p]=150;
+            inputs[0]=input;
+            var watch=Stopwatch.StartNew(); int displayed=0; Image previous=null,staticImage=null; string failure=null;
+            using(var producer=new Timer {Interval=15}) {
+                producer.Tick+=delegate {
+                    if(watch.Elapsed.TotalSeconds<2.5) {
+                        input.Frames++; input.LastFrameTime=Video.Clock.Elapsed.TotalSeconds;
+                        if(rows[0].Preview.Image!=null && !ReferenceEquals(previous,rows[0].Preview.Image)) { displayed++; previous=rows[0].Preview.Image; }
+                    } else if(watch.Elapsed.TotalSeconds<2.7) {
+                        // Let the last background conversion finish.
+                    } else if(watch.Elapsed.TotalSeconds<3.1) {
+                        if(staticImage==null) staticImage=rows[0].Preview.Image;
+                        else if(!ReferenceEquals(staticImage,rows[0].Preview.Image)) failure="An unchanged frame was repeatedly converted";
+                    } else if(watch.Elapsed.TotalSeconds<3.4) {
+                        rows[0].PreviewQuality.SelectedIndex=0;
+                        if(watch.Elapsed.TotalSeconds>3.25 && (rows[0].Preview.Image==null || rows[0].Preview.Image.Width!=320)) failure="Preview quality did not update on a static source";
+                    } else if(watch.Elapsed.TotalSeconds<3.8) {
+                        input.LastFrameTime=-100;
+                        if(watch.Elapsed.TotalSeconds>3.6 && rows[0].Preview.Image!=null) failure="Disconnected preview retained an old frame";
+                    } else {
+                        producer.Stop(); inputs[0]=null; form.Close();
+                    }
+                };
+                form.Shown+=delegate { watch.Restart(); producer.Start(); };
+                Application.Run(form);
+            }
+            double fps=displayed/2.5;
+            Console.WriteLine("Preview refresh under moving source: "+fps.ToString("F1")+" fps");
+            if(fps<20) throw new Exception("Preview is capped below 20 fps despite continuously arriving frames");
+            if(failure!=null) throw new Exception(failure);
+            Console.WriteLine("PASS: static frame reuse, live quality changes and disconnect clearing");
+        }
+    }
+}

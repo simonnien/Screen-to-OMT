@@ -35,6 +35,11 @@ sealed class InputRow {
     public Form Viewer;
     public PictureBox LargePreview;
     public bool Busy;
+    public bool PreviewBusy,PreviewExpanded;
+    public long PreviewFrame=-1;
+    public int PreviewMode=-1;
+    public InputChannel PreviewSource;
+    public byte[] PreviewSnapshot,PreviewPixels;
     public InputRow(int index) {
         Quality.Items.AddRange(new object[]{"540p（省資源）","720p（標準）","1080p（清晰）"}); Quality.SelectedIndex=1;
         Rate.Items.AddRange(new object[]{"30 fps","60 fps","最大（依來源）"}); Rate.SelectedIndex=1;
@@ -97,7 +102,7 @@ sealed class ScreenToOmt : Form {
     readonly Button startAll=new Button {Text="全部開始",Width=115,Height=32};
     readonly Button stopAll=new Button {Text="全部停止",Width=115,Height=32};
     readonly Label status=new Label {Dock=DockStyle.Bottom,Height=42,Padding=new Padding(12,3,0,0)};
-    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=200};
+    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=15};
 
     readonly long[] previous=new long[MaximumInputs];
     readonly Stopwatch fpsClock=Stopwatch.StartNew();
@@ -310,42 +315,64 @@ sealed class ScreenToOmt : Form {
         finally { allBusy=false; UpdateRows(); }
     }
     static int Clip(int value) { return value<0?0:value>255?255:value; }
-    static Bitmap PreviewBitmap(InputChannel input,bool fullSize,int previewQuality) {
+    static Bitmap PreviewBitmap(InputChannel input,bool fullSize,int previewQuality,byte[] snapshot,byte[] pixels) {
         int width=previewQuality==2 || (previewQuality==1 && fullSize)?input.Width:previewQuality==0?320:640;
         int height=width*input.Height/input.Width;
 
-        byte[] pixels=new byte[width*height*3];
         lock(input.FrameLock) {
             if(input.LastFrameTime<0) return null;
-            for(int y=0;y<height;y++) for(int x=0;x<width;x++) {
+            Buffer.BlockCopy(input.Latest,0,snapshot,0,snapshot.Length);
+        }
+        // Convert outside the receiver lock so a detailed preview cannot block incoming frames.
+        for(int y=0;y<height;y++) for(int x=0;x<width;x++) {
                 int sx=x*input.Width/width;
                 int source=((y*input.Height/height)*input.Width+(sx & ~1))*2, dest=(y*width+x)*3;
-                int u=input.Latest[source]-128, v=input.Latest[source+2]-128;
-                int c=input.Latest[source+((sx & 1)==0?1:3)]-16;
+                int u=snapshot[source]-128, v=snapshot[source+2]-128;
+                int c=snapshot[source+((sx & 1)==0?1:3)]-16;
                 pixels[dest]=(byte)Clip((298*c+541*u+128)>>8);
                 pixels[dest+1]=(byte)Clip((298*c-55*u-136*v+128)>>8);
                 pixels[dest+2]=(byte)Clip((298*c+459*v+128)>>8);
-            }
         }
         var bitmap=new Bitmap(width,height,PixelFormat.Format24bppRgb);
         var data=bitmap.LockBits(new Rectangle(0,0,width,height),ImageLockMode.WriteOnly,PixelFormat.Format24bppRgb);
         try { Marshal.Copy(pixels,0,data.Scan0,pixels.Length); } finally { bitmap.UnlockBits(data); }
         return bitmap;
     }
-    void TickPreview() {
-        double elapsed=Math.Max(.001,fpsClock.Elapsed.TotalSeconds); fpsClock.Restart();
+    async void TickPreview() {
+        double elapsed=fpsClock.Elapsed.TotalSeconds;
+        bool measure=elapsed>=.5;
+        if(measure) fpsClock.Restart();
         for(int i=0;i<4;i++) {
             var input=inputs[i]; if(input==null || rows[i].Busy) continue;
             bool exited=false;
             try { exited=(input.Receiver!=null && input.Receiver.HasExited) || (input.Scrcpy!=null && input.Scrcpy.HasExited); } catch(InvalidOperationException) { exited=true; }
             if(exited || input.Error!=null) {
-                input.MarkDisconnected();
-                rows[i].SetImage(null); rows[i].Status.Text=input.Error??"來源已中斷，請停止後重啟"; continue;
+                if(input.LastFrameTime>=0) input.MarkDisconnected();
+                if(rows[i].Preview.Image!=null) rows[i].SetImage(null);
+                rows[i].Status.Text=input.Error??"來源已中斷，請停止後重啟"; continue;
             }
             long frames=Interlocked.Read(ref input.Frames);
             string directStatus=input.SmartView==null?null:input.SmartView.Status;
-            rows[i].Status.Text=(input.LastFrameTime<0?(directStatus??"等待來源畫面"):input.Width+"×"+input.Height+"｜"+((frames-previous[i])/elapsed).ToString("F1")+" fps");
-            previous[i]=frames; rows[i].SetImage(PreviewBitmap(input,rows[i].Viewer!=null,rows[i].PreviewQuality.SelectedIndex));
+            var row=rows[i];
+            if(measure || input.LastFrameTime<0) {
+                row.Status.Text=input.LastFrameTime<0?(directStatus??"等待來源畫面"):input.Width+"×"+input.Height+"｜"+((frames-previous[i])/elapsed).ToString("F1")+" fps";
+                if(measure) previous[i]=frames;
+            }
+            if(input.LastFrameTime<0) { if(row.Preview.Image!=null) row.SetImage(null); continue; }
+            int quality=row.PreviewQuality.SelectedIndex; bool expanded=row.Viewer!=null;
+            if(row.PreviewBusy || (ReferenceEquals(row.PreviewSource,input) && row.PreviewFrame==frames && row.PreviewMode==quality && row.PreviewExpanded==expanded)) continue;
+            int width=quality==2 || (quality==1 && expanded)?input.Width:quality==0?320:640;
+            int bytes=width*(width*input.Height/input.Width)*3;
+            if(row.PreviewSnapshot==null || row.PreviewSnapshot.Length!=input.Latest.Length) row.PreviewSnapshot=new byte[input.Latest.Length];
+            if(row.PreviewPixels==null || row.PreviewPixels.Length!=bytes) row.PreviewPixels=new byte[bytes];
+            row.PreviewSource=input; row.PreviewFrame=frames; row.PreviewMode=quality; row.PreviewExpanded=expanded; row.PreviewBusy=true;
+            try {
+                var image=await Task.Run(()=>PreviewBitmap(input,expanded,quality,row.PreviewSnapshot,row.PreviewPixels));
+                if(!closing && !IsDisposed && ReferenceEquals(inputs[i],input) && input.LastFrameTime>=0 && input.Error==null &&
+                    row.PreviewQuality.SelectedIndex==quality && (row.Viewer!=null)==expanded) row.SetImage(image);
+                else if(image!=null) image.Dispose();
+            } catch(Exception) { if(!closing && !IsDisposed && ReferenceEquals(inputs[i],input)) row.Status.Text="預覽暫時無法更新；可降低預覽畫質。"; }
+            finally { row.PreviewBusy=false; }
         }
 
     }
