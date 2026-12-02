@@ -113,19 +113,19 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
 
             ReadCommands();
             receiver=MiracastReceiver();
-            auto status=co_await receiver.GetStatusAsync();
+            auto status=receiver.GetStatus();
             if(status.WiFiStatus()!=MiracastReceiverWiFiStatus::MiracastSupported && status.WiFiStatus()!=MiracastReceiverWiFiStatus::MiracastSupportNotOptimized)
                 throw hresult_error(E_FAIL,L"Wi-Fi Direct / Miracast is unavailable");
             if(status.ListeningStatus()!=MiracastReceiverListeningStatus::NotListening)
                 throw hresult_error(E_FAIL,L"Close Windows Wireless Display and other Miracast receivers first");
-            original=co_await receiver.GetCurrentSettingsAsync();
-            auto settings=co_await receiver.GetCurrentSettingsAsync();
+            original=receiver.GetCurrentSettings();
+            auto settings=receiver.GetCurrentSettings();
             settings.FriendlyName(name);
             settings.AuthorizationMethod(MiracastReceiverAuthorizationMethod::PinDisplayRequired);
-            auto applied=co_await receiver.DisconnectAllAndApplySettingsAsync(settings);
+            auto applied=receiver.DisconnectAllAndApplySettings(settings);
             if(applied.Status()!=MiracastReceiverApplySettingsStatus::Success) throw hresult_error(E_ACCESSDENIED,L"Cannot configure Miracast receiver");
             settingsChanged=true;
-            session=co_await receiver.CreateSessionAsync(nullptr);
+            session=receiver.CreateSession(nullptr);
             session.MaxSimultaneousConnections(1);
             session.ConnectionCreated([this](auto const&,MiracastReceiverConnectionCreatedEventArgs const& args) {
                 auto pin=args.Pin();
@@ -134,7 +134,7 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             });
             session.MediaSourceCreated([this](auto const&,MiracastReceiverMediaSourceCreatedEventArgs const& args) { OpenMedia(args); });
             session.Disconnected([this](auto const&,auto const&) { generation++; CloseVideo(); Report("DISCONNECTED"); });
-            auto result=co_await session.StartAsync();
+            auto result=session.Start();
             if(result.Status()!=MiracastReceiverSessionStartStatus::Success) throw hresult_error(E_FAIL,L"Miracast session failed to start");
             if(!closing) Report("LISTENING");
         } catch(hresult_error const& error) {
@@ -234,8 +234,8 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
         try { if(session) { session.Close(); session=nullptr; } } catch(...) {}
         try {
             if(settingsChanged && receiver && original) {
-                auto current=co_await receiver.GetCurrentSettingsAsync();
-                if(current.FriendlyName()==name) co_await receiver.DisconnectAllAndApplySettingsAsync(original);
+                auto current=receiver.GetCurrentSettings();
+                if(current.FriendlyName()==name) receiver.DisconnectAllAndApplySettings(original);
             }
         } catch(...) { Report("ERROR:Restore Miracast settings manually in Windows settings"); }
         SetEvent(stopped.get());
