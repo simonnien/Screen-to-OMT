@@ -18,6 +18,11 @@
 *.exe
 *.dll
 *.pdb
+*.obj
+*.appx
+*.msix
+*.cer
+*.pfx
 *.bak
 *.zip
 /dist/

@@ -1,0 +1,54 @@
+name: macOS universal build
+on:
+  workflow_dispatch:
+    inputs:
+      publish_draft:
+        description: Upload verified Mac app to the beta draft release
+        type: boolean
+        default: false
+  push:
+    branches: [feature/android-smart-view, main]
+    paths: ['macos/**', '.github/workflows/macos-build.yml', 'THIRD_PARTY.md']
+permissions:
+  contents: read
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal app and test native runtime
+        run: bash macos/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Screen-to-OMT-macOS-universal-${{ matrix.runner }}
+          path: dist/Screen-to-OMT-macOS-universal-test.zip
+          if-no-files-found: error
+  beta-draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_draft
+    needs: macos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Screen-to-OMT-macOS-universal-macos-15
+          path: release-assets
+      - name: Stage verified Mac package in beta draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v1.1.0-beta.1
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "Screen to OMT 1.1.0 Beta 1 — Windows + macOS" --notes-file docs/RELEASE_1_1_BETA.md
+          fi
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$tag" release-assets/Screen-to-OMT-macOS-universal-test.zip --repo "$GITHUB_REPOSITORY" --clobber
+          sha256sum release-assets/Screen-to-OMT-macOS-universal-test.zip | sed 's#release-assets/##' > release-assets/MACOS_SHA256SUMS.txt
+          gh release upload "$tag" release-assets/MACOS_SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

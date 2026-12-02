@@ -1,15 +1,20 @@
-# Wireless Screen to OMT
+# Screen to OMT
 
-**無線螢幕連線轉 OMT**：在 Windows 接收 Apple 螢幕鏡像或擷取程式視窗，轉成可供 FreeShow 等 OMT 接收端使用的獨立影像來源。
+**螢幕輸入轉 OMT**：將手機螢幕及程式視窗轉成可供 FreeShow 等 OMT 接收端使用的獨立影像來源。
+
+Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測試版](docs/MACOS.md)先提供 Android USB／網路與 OMT 輸出，支援 Apple 晶片及 Intel（macOS 13 以上）。兩個平台使用不同安裝包。
 
 ## 功能
 
 - 1～4 路輸入，各自命名、開始、停止，也可全部開始或停止。
 - Apple AirPlay 接收，各路可選擇是否設定密碼。
 - Android／Windows 可擷取 Windows 無線顯示器接收視窗，或手動選取其他程式視窗。
+- Android 提供 [scrcpy USB／網路輸入](docs/ANDROID_SCRCPY.md)，可選設備及網路配對，自動擷取該路 scrcpy 畫面至 OMT；需要手機偵錯授權。
+- Android 另提供 [Samsung Smart View 直接接收測試版](docs/SMART_VIEW.md)，使用桌面 Miracast 元件，不需要手機 App、開發人員模式或應用程式註冊。
 - 各路獨立發布 OMT 來源，預設名稱為 `Screen Input 1` 等。
 - 540p、720p、1080p；30 fps、60 fps 或最大模式。
 - 小預覽與放大預覽，預覽畫質可即時切換。
+- 預覽以約 60Hz 排程，背景轉換只保留最新畫面；實際更新率依來源與電腦效能而定。
 - 偵測到來源斷線時送出黑畫面，停止來源前也會先送出黑畫面。
 
 ## 環境與啟動
@@ -19,7 +24,7 @@ Windows 10／11 x64，使用 Windows 內建 .NET Framework C# 編譯器。
 
 ```powershell
 .\build.ps1
-.\Wireless-Screen-to-OMT.exe
+.\Screen-to-OMT.exe
 ```
 
 執行程式後選擇輸入數量、名稱、裝置類型及來源，按下各路「開始」。
@@ -32,7 +37,7 @@ Windows 10／11 x64，使用 Windows 內建 .NET Framework C# 編譯器。
 - Windows 內建無線顯示器一次接收一台裝置；其他路可以擷取不同程式視窗。
 - 來源視窗可以被其他視窗遮住，但請勿最小化。
 - 最大模式不保證 120 fps。Windows 擷取會處理系統提供的每張畫面；Apple 的最高幀率請求仍由來源裝置決定是否採用。
-- 預覽約每秒更新 5 次，與 OMT 影像傳送頻率分開。
+- 預覽以約 60Hz 排程，與 OMT 影像傳送頻率分開；實際更新率依來源及電腦效能而定。
 - 斷線以來源管線關閉或來源程序結束判斷；不以靜止畫面的閒置時間判斷。
 - AirPlay 密碼及 Windows 配對 PIN 不會替 OMT 來源加密。
 

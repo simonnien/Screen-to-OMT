@@ -1,5 +1,7 @@
 using System;
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -29,6 +31,7 @@ static class BlackFrameChecks {
         catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
     static async Task Run(string root) {
+        CheckDirectPipePermissions();
         Video.Configure(root);
         foreach(int width in new[]{960,1280,1920}) {
             int height=width*9/16;
@@ -39,6 +42,8 @@ static class BlackFrameChecks {
             NamedPipeClientStream a=null,b=null;
             try {
                 a=Connect(first); b=Connect(second);
+                // Wait for OMT receiver handshakes before sending a one-off static frame.
+                Expect(rx,width,height,16); Expect(other,960,540,16);
                 Write(a,width,height,170); Write(b,960,540,90);
                 Expect(rx,width,height,170); Expect(other,960,540,90);
                 // A static screen must remain visible while its pipe is open.
@@ -59,6 +64,25 @@ static class BlackFrameChecks {
             }
         }
         await CheckMaximum(root);
+    }
+    static void CheckDirectPipePermissions() {
+        var security=SmartViewSession.CreatePipeSecurity();
+        var rules=security.GetAccessRules(true,true,typeof(SecurityIdentifier));
+        if(rules.Count!=1 || !security.AreAccessRulesProtected) throw new Exception("Direct receiver pipe has unexpected access rules");
+        foreach(PipeAccessRule rule in rules) {
+            if(!rule.IdentityReference.Equals(WindowsIdentity.GetCurrent().User))
+                throw new Exception("Direct pipe permits an unrelated identity");
+        }
+        string pipeName="LOCAL\\WirelessScreenControl-"+Guid.NewGuid().ToString("N");
+        using(var server=SmartViewSession.CreatePipe(pipeName,PipeDirection.InOut,4096,security)) {
+            var connected=server.BeginWaitForConnection(null,null);
+            using(var client=new NamedPipeClientStream(".",pipeName,PipeDirection.InOut)) {
+                client.Connect(2000); server.EndWaitForConnection(connected);
+                client.WriteByte(42); client.Flush();
+                if(server.ReadByte()!=42) throw new Exception("Direct LOCAL pipe did not transfer data");
+            }
+        }
+        Console.WriteLine("PASS: protected LOCAL pipe creation, current-user-only ACL and IPC");
     }
     static async Task CheckMaximum(string root) {
         var input=new InputChannel(root,82,"","Maximum test",960,540,0);
