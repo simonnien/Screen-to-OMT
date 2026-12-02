@@ -49,6 +49,10 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
     std::wstring pipeName,controlName,name;
     int width=1280,height=720,fps=60,lastNaturalWidth=0,lastNaturalHeight=0;
     std::chrono::steady_clock::time_point lastFrame{};
+    std::chrono::steady_clock::time_point statsStart=std::chrono::steady_clock::now();
+    std::atomic<unsigned> callbacks{0};
+    unsigned completedFrames=0;
+    double readMs=0,convertMs=0,sendMs=0;
     bool settingsChanged=false;
 
     void Configure(PWSTR commandLine) {
@@ -199,6 +203,7 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
         deferral.Complete();
     }
     void OnFrame(MediaPlayer const& source,unsigned token) noexcept {
+        callbacks++;
         std::unique_lock<std::mutex> guard(frames,std::try_to_lock);
         if(!guard || closing || token!=generation || !video || !gpu) return;
         try {
@@ -218,9 +223,21 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             Buffer buffer(static_cast<uint32_t>(width*height*4)); buffer.Length(width*height*4);
             software.SoftwareBitmap().CopyToBuffer(buffer);
             uint8_t* bgra=nullptr; check_hresult(buffer.as<::Windows::Storage::Streams::IBufferByteAccess>()->Buffer(&bgra));
+            auto copied=std::chrono::steady_clock::now();
             std::vector<uint8_t> uyvy(static_cast<size_t>(width)*height*2);
             BgraToUyvy(bgra,uyvy.data(),static_cast<size_t>(width)*height);
+            auto converted=std::chrono::steady_clock::now();
             if(!WriteAll(video.get(),uyvy.data(),uyvy.size())) { video.close(); }
+            auto sent=std::chrono::steady_clock::now();
+            readMs+=std::chrono::duration<double,std::milli>(copied-now).count();
+            convertMs+=std::chrono::duration<double,std::milli>(converted-copied).count();
+            sendMs+=std::chrono::duration<double,std::milli>(sent-converted).count(); completedFrames++;
+            double seconds=std::chrono::duration<double>(sent-statsStart).count();
+            if(seconds>=2) {
+                Report("STATS:events_fps="+std::to_string(callbacks.exchange(0)/seconds)+" output_fps="+std::to_string(completedFrames/seconds)+
+                    " read_ms="+std::to_string(readMs/completedFrames)+" convert_ms="+std::to_string(convertMs/completedFrames)+" send_ms="+std::to_string(sendMs/completedFrames));
+                statsStart=sent; completedFrames=0; readMs=convertMs=sendMs=0;
+            }
         } catch(...) { video.close(); Report("ERROR:Miracast frame conversion failed"); }
     }
     void CloseVideo() noexcept {

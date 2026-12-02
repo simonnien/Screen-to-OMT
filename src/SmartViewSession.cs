@@ -13,6 +13,7 @@ sealed class SmartViewSession {
     readonly NamedPipeServerStream control;
     readonly InputChannel input;
     readonly string helperPath;
+    readonly string performancePath;
     Process process;
     Task reader;
     StreamWriter writer;
@@ -21,6 +22,7 @@ sealed class SmartViewSession {
 
     public SmartViewSession(InputChannel channel,string root) {
         input=channel;
+        performancePath=Path.Combine(root,"state","smartview-performance-"+input.Index+".log");
         helperPath=Path.Combine(root,"vendor","smartview","SmartViewReceiver.exe");
         if(!File.Exists(helperPath)) helperPath=Path.Combine(root,"dist","SmartViewReceiver","SmartViewReceiver.exe");
         if(!File.Exists(helperPath)) throw new IOException("找不到 Smart View 接收元件，詳見 docs/SMART_VIEW.md。");
@@ -62,6 +64,10 @@ sealed class SmartViewSession {
                         else if(line=="CONNECTED") Status="已連線，等待畫面";
                         else if(line=="DISCONNECTED") { input.MarkDisconnected(); Status="已斷線，等待重新連線"; }
                         else if(line.StartsWith("ERROR:",StringComparison.Ordinal)) { input.Error="Smart View："+line.Substring(6); input.MarkDisconnected(); }
+                        else if(line.StartsWith("STATS:",StringComparison.Ordinal)) {
+                            try { File.AppendAllText(performancePath,DateTime.UtcNow.ToString("o")+" "+line+Environment.NewLine); }
+                            catch(IOException) {} catch(UnauthorizedAccessException) {}
+                        }
                     }
                 }
                 if(!stopping && input.Error==null) { input.Error="Smart View 接收元件已結束"; input.MarkDisconnected(); }
