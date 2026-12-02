@@ -8,6 +8,7 @@
 2. 將 `Screen to OMT.app` 拖進「應用程式」。App 內已附上兩種晶片對應的 scrcpy、ADB 和 OMT 元件，不需安裝 Homebrew、.NET 或 Windows 元件。
 3. 這是尚未經 Apple 公證的測試包，使用 ad-hoc 簽章。若 macOS 阻擋開啟，先確認來自本專案的正式 GitHub 發布頁，再由使用者到「系統設定 → 隱私權與安全性 → 仍要打開」完成開啟。不需關閉 Gatekeeper。
 4. 首次開始擷取時，允許 Screen to OMT 的螢幕錄製權限。若未授權，可按工具右上方「螢幕錄製權限」前往設定，授權後依 macOS 提示重新開啟 App。
+5. 若 macOS 詢問區域網路存取，也需允許，才能連接網路手機及讓其他 OMT 接收端找到來源。
 
 ## Android USB
 
