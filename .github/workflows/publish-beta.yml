@@ -1,0 +1,52 @@
+name: Stage verified beta assets
+on:
+  workflow_dispatch:
+    inputs:
+      verified_run_id:
+        description: Successful macOS universal build run with identical Mac source
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify completed build and identical application source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_RUN: ${{ inputs.verified_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$VERIFIED_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" > verified-run.json
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.conclusion == "success" and .path == ".github/workflows/macos-build.yml" and .head_repository.full_name == $repo' verified-run.json
+          source="$(jq -r .head_sha verified-run.json)"
+          git fetch --depth=1 origin "$source"
+          test "$(git rev-parse "$source:macos")" = "$(git rev-parse HEAD:macos)"
+          test "$(git rev-parse "$source:THIRD_PARTY.md")" = "$(git rev-parse HEAD:THIRD_PARTY.md)"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verified_run_id }}
+          name: Screen-to-OMT-macOS-universal-macos-15
+          path: release-assets
+      - name: Inspect bundle and upload beta draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          unzip -q release-assets/Screen-to-OMT-macOS-universal-test.zip -d release-check
+          python3 macos/verify_bundle.py 'release-check/Screen to OMT.app'
+          tag=v1.1.0-beta.1
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "Screen to OMT 1.1.0 Beta 1 — Windows + macOS" --notes-file docs/RELEASE_1_1_BETA.md
+          fi
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$tag" release-assets/Screen-to-OMT-macOS-universal-test.zip --repo "$GITHUB_REPOSITORY" --clobber
+          sha256sum release-assets/Screen-to-OMT-macOS-universal-test.zip | sed 's#release-assets/##' > release-assets/MACOS_SHA256SUMS.txt
+          gh release upload "$tag" release-assets/MACOS_SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
