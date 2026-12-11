@@ -33,4 +33,24 @@ function accountURL(value) {
   }
   catch { return false; }
 }
-module.exports = { formats, webURL, videoID, level, sourceName, accountURL };
+function mediaItem(value) {
+  if (!value || typeof value !== 'object') throw Error('清單項目無效。');
+  const name = String(value.name || '').trim();
+  const url = String(value.url || '').trim();
+  if (!name || name.length > 100 || /[\x00-\x1f\x7f]/.test(name)) throw Error('請填寫 1–100 字的名稱。');
+  if (url.length > 2048) throw Error('網址過長。');
+  videoID(url);
+  return { name, url };
+}
+function mediaLibrary(value) {
+  if (!Array.isArray(value)) return [];
+  const result = [], seen = new Set();
+  for (const entry of value.slice(0, 200)) {
+    try {
+      if (typeof entry.id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(entry.id) || seen.has(entry.id)) continue;
+      result.push({ id: entry.id, ...mediaItem(entry) }); seen.add(entry.id);
+    } catch {}
+  }
+  return result;
+}
+module.exports = { formats, webURL, videoID, level, sourceName, accountURL, mediaItem, mediaLibrary };
