@@ -1,4 +1,43 @@
 'use strict';
-window.playerApp.onPreview(image => {
-  if (typeof image === 'string' && image.startsWith('data:image/jpeg;base64,')) document.getElementById('preview').src = image;
+const image = document.getElementById('preview'), keyboard = document.getElementById('keyboard');
+let token = '', lastMove = 0;
+window.playerApp.onPreview(frame => {
+  if (typeof frame?.image !== 'string' || !frame.image.startsWith('data:image/jpeg;base64,')) return;
+  image.src = frame.image; token = frame.token;
+});
+function modifiers(event) {
+  return [['shift', event.shiftKey], ['control', event.ctrlKey], ['alt', event.altKey], ['meta', event.metaKey], ['leftButtonDown', event.buttons & 1], ['rightButtonDown', event.buttons & 2]].filter(item => item[1]).map(item => item[0]);
+}
+function point(event, clamp = false) {
+  const rect = image.getBoundingClientRect(), width = Math.min(rect.width, rect.height * 32 / 9), height = width * 9 / 32;
+  const x = (event.clientX - rect.left - (rect.width - width) / 2) / width, y = (event.clientY - rect.top - (rect.height - height) / 2) / height;
+  if (!width || !height || !token || (!clamp && (x < 0 || x > 1 || y < 0 || y > 1))) return null;
+  return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
+}
+for (const [name, type] of [['pointerdown', 'mouseDown'], ['pointerup', 'mouseUp'], ['pointermove', 'mouseMove']]) image.addEventListener(name, event => {
+  const location = point(event, image.hasPointerCapture(event.pointerId)); if (!location) return;
+  if (type === 'mouseMove' && performance.now() - lastMove < 25) return;
+  lastMove = performance.now();
+  if (type === 'mouseDown') { image.setPointerCapture(event.pointerId); keyboard.focus({ preventScroll: true }); }
+  window.playerApp.previewInput({ token, type, ...location, modifiers: modifiers(event), button: ['left', 'middle', 'right'][event.button] || 'left', clickCount: event.detail === 2 ? 2 : 1 });
+  if (type === 'mouseUp' && image.hasPointerCapture(event.pointerId)) image.releasePointerCapture(event.pointerId);
+  event.preventDefault();
+});
+image.addEventListener('wheel', event => {
+  const location = point(event); if (!location) return;
+  const factor = event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? 300 : 1;
+  window.playerApp.previewInput({ token, type: 'mouseWheel', ...location, modifiers: modifiers(event), deltaX: -event.deltaX * factor, deltaY: -event.deltaY * factor }); event.preventDefault();
+}, { passive: false });
+image.addEventListener('contextmenu', event => event.preventDefault()); image.ondragstart = () => false;
+const special = { Enter: 'Return', Escape: 'Escape', Backspace: 'Backspace', Delete: 'Delete', Tab: 'Tab', ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
+for (const [name, type] of [['keydown', 'keyDown'], ['keyup', 'keyUp']]) keyboard.addEventListener(name, event => {
+  if (event.isComposing || !special[event.key]) return;
+  window.playerApp.previewInput({ token, type, keyCode: special[event.key], modifiers: modifiers(event) }); event.preventDefault();
+});
+keyboard.addEventListener('input', event => {
+  if (event.isComposing) return;
+  if (keyboard.value) window.playerApp.previewInput({ token, type: 'text', text: keyboard.value.slice(0, 4000) }); keyboard.value = '';
+});
+keyboard.addEventListener('compositionend', () => {
+  if (keyboard.value) window.playerApp.previewInput({ token, type: 'text', text: keyboard.value.slice(0, 4000) }); keyboard.value = '';
 });

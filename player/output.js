@@ -1,6 +1,28 @@
 'use strict';
 const site = document.getElementById('site'), pair = document.getElementById('pair');
-let state, website, websiteSource = '', movie;
+let state, website, websiteSource = '', websiteToken = '', siteQueue = Promise.resolve(), movie;
+async function replaceWebsite(request) {
+  if ((state.websiteEnabled ? state.websiteToken : '') !== request.token) return;
+  if (websiteToken === request.token) return;
+  const previous = website; website = null; websiteSource = ''; websiteToken = '';
+  if (previous) {
+    try { previous.stop(); } catch {}
+    previous.remove();
+  }
+  await window.playerApp.releaseWebsite();
+  if (!request.enabled || !state.websiteEnabled || state.websiteToken !== request.token) return;
+  const view = document.createElement('webview'); website = view; websiteSource = request.url; websiteToken = request.token;
+  view.setAttribute('partition', 'persist:web-pages'); view.src = request.url;
+  view.addEventListener('dom-ready', () => {
+    if (view !== website) return;
+    cleanArtifact(view);
+    window.playerApp.report({ event: 'website-ready', token: request.token, id: view.getWebContentsId() });
+  });
+  view.addEventListener('did-fail-load', event => {
+    if (view === website && event.isMainFrame && event.errorCode !== -3) window.playerApp.report({ event: 'website-error', token: request.token, message: `網頁載入失敗（${event.errorCode}）。` });
+  });
+  site.replaceChildren(view);
+}
 function report(item, event, data = {}) { window.playerApp.report({ token: item.token, event, ...data }); }
 function stopVideo() {
   if (!movie) return;
@@ -75,12 +97,10 @@ async function startVideo() {
 }
 function render(next) {
   state = next;
-  if (state.websiteEnabled && state.websiteURL && websiteSource !== state.websiteURL) {
-    websiteSource = state.websiteURL; website = document.createElement('webview');
-    website.setAttribute('partition', 'persist:web-pages'); website.src = websiteSource;
-    const view = website; view.addEventListener('dom-ready', () => { if (view === website) cleanArtifact(view); }); site.replaceChildren(view);
-  }
-  if (!state.websiteEnabled) { websiteSource = ''; website = null; site.replaceChildren(); }
+  const request = { enabled: state.websiteEnabled, url: state.websiteURL, token: state.websiteEnabled ? state.websiteToken : '' };
+  if (websiteToken !== request.token || (!request.enabled && website)) siteQueue = siteQueue.catch(() => {}).then(() => replaceWebsite(request)).catch(error => {
+    window.playerApp.report({ event: 'website-error', token: request.token, message: error.message });
+  });
   site.style.visibility = state.mode === 'web' ? 'visible' : 'hidden';
   if (state.mode === 'video' && state.videoToken && state.videoId) {
     if (movie?.token !== state.videoToken) startVideo(); else applyControls(movie);

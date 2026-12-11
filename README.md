@@ -8,7 +8,7 @@ Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測�
 
 ### 網頁／YouTube → OMT：Windows 外接工具
 
-[下載完整 Windows 可攜包](https://github.com/simonnien/Screen-to-OMT/releases/download/web-player-v0.1.0-beta.3/Web-YouTube-to-OMT-Windows.zip) · [操作、搬移與登入說明](player/README.md)
+[下載完整 Windows 可攜包](https://github.com/simonnien/Screen-to-OMT/releases/download/web-player-v0.1.0-beta.4/Web-YouTube-to-OMT-Windows.zip) · [操作、搬移與登入說明](player/README.md)
 
 使用原本的 FreeShow，透過 OMT 接收 32:9 網頁或左右兩個 16:9 YouTube 畫面。工具獨立管理背景音樂淡入淡出、影片暫停／跳轉及本機 YouTube 登入環境；聲音由工具直接播放到 Windows 喇叭。此版 OMT 只有影像，FreeShow 1.6.7 不播放 OMT 聲音。
 

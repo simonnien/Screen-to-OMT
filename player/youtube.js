@@ -12,6 +12,7 @@ window.loadYouTube = (() => {
 })();
 window.createYouTube = async (element, id, handlers = {}, controls = 1) => {
   const YT = await window.loadYouTube();
+  if (!element.isConnected) throw Error('播放要求已取消。');
   return new YT.Player(element, { width: '100%', height: '100%', videoId: id,
     playerVars: { autoplay: 0, controls, rel: 0, playsinline: 1, origin: location.origin },
     events: { onReady: event => handlers.ready?.(event.target), onStateChange: event => handlers.change?.(event.data, event.target),
