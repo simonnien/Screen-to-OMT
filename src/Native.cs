@@ -16,6 +16,8 @@ struct Frame {
     public IntPtr FrameMetadata; public int FrameMetadataLength;
 }
 static class Native {
+    [DllImport("libglib-2.0-0.dll",CallingConvention=CallingConvention.Cdecl)] public static extern void g_error_free(IntPtr error);
+    [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint processId);
     [StructLayout(LayoutKind.Sequential)] public struct BasicJob { public long A,B; public uint Flags; public UIntPtr Min,Max; public uint Processes; public UIntPtr Affinity; public uint Priority,Scheduling; }
     [StructLayout(LayoutKind.Sequential)] public struct IoCounters { public ulong A,B,C,D,E,F; }
     [StructLayout(LayoutKind.Sequential)] public struct JobLimits { public BasicJob Basic; public IoCounters Io; public UIntPtr A,B,C,D; }

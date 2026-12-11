@@ -24,5 +24,5 @@ func runSelfTests() throws {
         process.standardOutput=FileHandle.nullDevice; process.standardError=FileHandle.nullDevice
         try process.run(); process.waitUntilExit(); try check(process.terminationStatus==0,"Bundled runtime cannot execute on this architecture")
     }
-    try check(sto_self_test()==0,"Native OMT BGRA/black loopback failed")
+    try check(sto_self_test()==0,"Native OMT video/audio/gain/mute and framed PCM checks failed")
 }

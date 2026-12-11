@@ -15,6 +15,7 @@ sealed class SmartViewSession {
     readonly string helperPath;
     readonly string performancePath;
     Process process;
+    public uint ProcessId { get { return process==null?0:(uint)process.Id; } }
     Task reader;
     StreamWriter writer;
     volatile bool stopping;

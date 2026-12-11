@@ -16,6 +16,10 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var heartbeat: DispatchSourceTimer?
     private var latest: CVPixelBuffer?
     private var active=false
+    private var audioEnabled=false,audioMuted=false
+    private var audioVolume: Int32=100
+    private var lastAudio = -100.0
+    private let silentAudio=Data(repeating:0,count:19200)
     private var lastFrame=0.0,lastPreview=0.0,rateStart=0.0
     private var frameCount=0,measuredRate=60
     private let width: Int,height: Int,requestedRate: Int
@@ -24,6 +28,23 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     var onFailure: ((String)->Void)?
 
     init(width: Int,height: Int,fps: Int) { self.width=width; self.height=height; requestedRate=fps }
+    func setAudio(enabled: Bool,muted: Bool,volume: Int) {
+        queue.async { self.audioEnabled=enabled; self.audioMuted=muted; self.audioVolume=Int32(max(0,min(100,volume))) }
+    }
+    func receiveAudio(_ pcm: Data) {
+        // Backpressure bounds audio: the reader waits instead of growing a queue.
+        queue.sync {
+            guard active,audioEnabled,let sender=sender else { return }
+            lastAudio=ProcessInfo.processInfo.systemUptime
+            pcm.withUnsafeBytes { bytes in
+                _=sto_send_pcm16(sender,bytes.bindMemory(to:UInt8.self).baseAddress,Int32(pcm.count),audioVolume,audioMuted ? 1 : 0,Int64(lastAudio*10_000_000))
+            }
+        }
+    }
+    private func sendSilence(_ time: Double) {
+        guard audioEnabled,let sender=sender else { return }
+        silentAudio.withUnsafeBytes { bytes in _=sto_send_pcm16(sender,bytes.bindMemory(to:UInt8.self).baseAddress,Int32(silentAudio.count),0,1,Int64(time*10_000_000)) }
+    }
     func start(window: SCWindow,name: String) async throws {
         guard let created=name.withCString({sto_create($0)}) else { throw InputFailure.message("無法建立 OMT 輸出。") }
         queue.sync {
@@ -80,6 +101,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private func keepAlive() {
         guard active,let sender=sender else { return }
         let now=ProcessInfo.processInfo.systemUptime
+        if now-lastAudio>0.15 { sendSilence(now) }
         if let latest=latest {
             // Preserve a static screen and allow receivers that connect after its last update.
             if now-lastFrame>0.15 { send(latest,at:now) }
@@ -94,6 +116,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 self.active=false; self.heartbeat?.cancel(); self.heartbeat=nil; self.latest=nil
                 if let sender=self.sender {
                     for _ in 0..<6 {
+                        self.sendSilence(ProcessInfo.processInfo.systemUptime)
                         sto_send_black(sender,Int32(self.width),Int32(self.height),Int32(self.measuredRate),Int64(ProcessInfo.processInfo.systemUptime*10_000_000))
                         Thread.sleep(forTimeInterval:0.04)
                     }

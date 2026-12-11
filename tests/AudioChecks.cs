@@ -1,0 +1,90 @@
+using System;
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+static class AudioChecks {
+    static void Assert(bool valid,string reason) { if(!valid) throw new Exception(reason); }
+    static byte[] Pcm(int samples=480) {
+        var bytes=new byte[samples*4];
+        for(int n=0;n<samples;n++) { bytes[n*4+1]=64; bytes[n*4+3]=224; }
+        return bytes;
+    }
+    static void Expect(InputChannel input,IntPtr receiver,float left,float right) {
+        for(int n=0;n<120;n++) {
+            input.AcceptAudio(Pcm(),1920);
+            IntPtr pointer=Native.omt_receive(receiver,4,25); if(pointer==IntPtr.Zero) continue;
+            var frame=(Frame)Marshal.PtrToStructure(pointer,typeof(Frame));
+            Assert(frame.Type==4 && frame.Codec==0x31415046 && frame.SampleRate==48000 && frame.Channels==2,"Wrong audio format");
+            Assert(frame.DataLength==frame.SamplesPerChannel*8 && frame.Timestamp>0,"Wrong audio size/timestamp");
+            var values=new float[frame.SamplesPerChannel*2]; Marshal.Copy(frame.Data,values,0,values.Length);
+            if(Math.Abs(values[0]-left)<.0001 && Math.Abs(values[frame.SamplesPerChannel]-right)<.0001) return;
+        }
+        throw new Exception("Expected stereo "+left+", "+right);
+    }
+    static int Main(string[] args) {
+        try { Run(args[0]).GetAwaiter().GetResult(); Console.WriteLine("PASS: stereo PCM/FPA1, channel isolation, live gain, mute/unmute, source pipe, idle/final silence and malformed packets"); return 0; }
+        catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+    static async Task Run(string root) {
+        var converted=AudioPcm.Planar(Pcm(2),8,50,false);
+        Assert(converted.Length==4 && converted[0]==.25f && converted[2]==-.125f,"Planar conversion/gain");
+        Assert(AudioPcm.Planar(Pcm(2),8,100,true)[0]==0,"Mute conversion");
+        foreach(int length in new[]{0,3,4097,0x7fffffff}) {
+            var header=new byte[12]; header[8]=(byte)(length>>24); header[9]=(byte)(length>>16); header[10]=(byte)(length>>8); header[11]=(byte)length;
+            bool rejected=false; try { AudioPcm.PacketLength(header); } catch(IOException) { rejected=true; } Assert(rejected,"Malformed packet accepted");
+        }
+        bool truncated=false; try { await AudioPcm.ReadExactly(new MemoryStream(new byte[3]),new byte[4],4); } catch(EndOfStreamException) { truncated=true; } Assert(truncated,"Truncated PCM accepted");
+        Video.Configure(root);
+        var first=new InputChannel(root,90,"","Audio check 1",960,540,30) {AudioEnabled=true};
+        var second=new InputChannel(root,91,"","Audio check 2",960,540,30) {AudioEnabled=true};
+        first.Start(false,IntPtr.Zero); second.Start(false,IntPtr.Zero);
+        var a=first.Output.OpenAudioReceiver(); var b=second.Output.OpenAudioReceiver();
+        try {
+            Expect(first,a,.5f,-.25f); Expect(second,b,.5f,-.25f);
+            await CheckAndroidProtocol(first,a);
+            first.SetAudio(50,false); Expect(first,a,.25f,-.125f); Expect(second,b,.5f,-.25f);
+            first.SetAudio(50,true); Expect(first,a,0,0); Expect(second,b,.5f,-.25f);
+            first.SetAudio(0,false); Expect(first,a,0,0); first.SetAudio(100,false); Expect(first,a,.5f,-.25f);
+            // Exercise the actual AirPlay S16LE pipe receiver, not just conversion.
+            var pipeSource=new PipeAudio(first.AcceptAudio,s=>{}); pipeSource.Start();
+            using(var client=new NamedPipeClientStream(".",pipeSource.Name,PipeDirection.Out)) {
+                client.Connect(3000); byte[] pcm=Pcm(); client.Write(pcm,0,pcm.Length); client.Flush();
+                await Task.Delay(50);
+            }
+            await pipeSource.Stop();
+            Task stopping=first.Stop();
+            bool silent=false;
+            for(int i=0;i<100;i++) {
+                var pointer=Native.omt_receive(a,4,20); if(pointer==IntPtr.Zero) continue;
+                var frame=(Frame)Marshal.PtrToStructure(pointer,typeof(Frame)); var values=new float[frame.DataLength/4]; Marshal.Copy(frame.Data,values,0,values.Length);
+                silent=Array.TrueForAll(values,value=>value==0); if(silent) break;
+            }
+            Assert(silent,"Final audio not silent");
+            await stopping; Expect(second,b,.5f,-.25f);
+        } finally { first.Stop().GetAwaiter().GetResult(); second.Stop().GetAwaiter().GetResult(); Native.omt_receive_destroy(a); Native.omt_receive_destroy(b); }
+    }
+    static async Task CheckAndroidProtocol(InputChannel input,IntPtr receiver) {
+        string fixture=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"audio-fixture-"+Guid.NewGuid().ToString("N"));
+        string runtime=Path.Combine(fixture,"vendor","scrcpy"); Directory.CreateDirectory(runtime);
+        File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FakeAdbAudio.exe"),Path.Combine(runtime,"adb.exe"));
+        File.WriteAllText(Path.Combine(runtime,"scrcpy-server"),"fixture");
+        int received=0;
+        var source=new AndroidAudio(fixture,"USBTEST",delegate(byte[] pcm,int count) { input.AcceptAudio(pcm,count); Interlocked.Increment(ref received); },s=>{});
+        try {
+            await source.Start(IntPtr.Zero);
+            for(int n=0;n<100 && received<3;n++) await Task.Delay(30);
+            Assert(received>=3,"Android framed stream did not deliver PCM");
+            await source.Stop(); int stopped=received; await Task.Delay(80);
+            Assert(stopped==received,"Android audio callback after stop");
+            Assert(!File.Exists(Path.Combine(runtime,"fixture-port.txt")),"ADB forward not removed");
+        } finally {
+            source.Stop().GetAwaiter().GetResult();
+            // This exact, newly created fixture is under tests/bin; never delete a caller-supplied path.
+            string parent=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
+            if(Path.GetFullPath(fixture).StartsWith(parent,StringComparison.OrdinalIgnoreCase)) Directory.Delete(fixture,true);
+        }
+    }
+}

@@ -72,6 +72,14 @@ import AppKit
                         Picker("幀率",selection:$input.fps) { Text("30 fps").tag(30);Text("60 fps").tag(60);Text("最大（依來源）").tag(0) }
                     }.disabled(input.isBusy || input.isRunning || model.allBusy)
                     HStack {
+                        Toggle("傳送聲音",isOn:$input.audioEnabled).disabled(input.isBusy || input.isRunning || model.allBusy)
+                        Toggle("靜音",isOn:$input.muted).disabled(!input.audioEnabled)
+                        Slider(value:$input.volume,in:0...100,step:1).disabled(!input.audioEnabled).accessibilityLabel("此裝置的 OMT 音量")
+                        Text("\(Int(input.volume))%").frame(width:45)
+                    }
+                    Text("FreeShow 的 OMT 目前只收影像；聲音需支援音訊的 OMT 接收器。").font(.caption).foregroundColor(.secondary)
+                    Text(input.audioStatus).font(.caption).foregroundColor(.secondary)
+                    HStack {
                         Button("開始"){Task{_=await model.start(input)}}.disabled(input.isBusy || input.isRunning || input.serial.isEmpty || model.allBusy)
                         Button("停止"){Task{await input.stop()}}.disabled((!input.isRunning && !input.isBusy) || input.isStopping || model.allBusy)
                         Button("放大預覽"){expanded=true}
