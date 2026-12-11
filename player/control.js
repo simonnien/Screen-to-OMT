@@ -32,27 +32,28 @@ async function action(name, value) {
   catch { byId('error').textContent = '控制連線已中斷，請重新開啟工具。'; return false; }
 }
 function musicStatus(message) { window.playerApp.report({ event: 'music-status', message }); }
+function musicSettled(slot) { window.playerApp.report({ event: 'music-settled', token: slot.token }); }
 function destroySlot(index) {
   const slot = slots[index]; if (!slot) return;
-  clearTimeout(slot.timeout); clearTimeout(slot.loopTimer); try { slot.player?.mute(); slot.player?.pauseVideo(); slot.player?.destroy(); } catch {}
+  clearTimeout(slot.timeout); clearTimeout(slot.loopTimer); clearTimeout(slot.startTimer); try { slot.player?.mute(); slot.player?.pauseVideo(); slot.player?.destroy(); } catch {}
   slot.container.remove(); slots[index] = null;
 }
 function failMusic(slot, message) {
   if (slots[slot.index] !== slot) return;
-  clearTimeout(slot.timeout); clearTimeout(slot.loopTimer);
-  if (activeMusic === slot) { cancelAnimationFrame(rampFrame); activeMusic = null; slot.level = 0; try { slot.player?.mute(); } catch {} }
+  clearTimeout(slot.timeout); clearTimeout(slot.loopTimer); clearTimeout(slot.startTimer); musicSettled(slot);
+  if (activeMusic === slot) { clearTimeout(rampFrame); activeMusic = null; slot.level = 0; try { slot.player?.mute(); } catch {} }
   lastMusicControls = ''; musicControls();
   // Keep the iframe and its actual error visible; a manual Play can recover autoplay restrictions.
   musicStatus(message + (activeMusic ? '目前音樂繼續播放。' : '播放器保留在下方，可按播放重試；或重新選播。'));
 }
 async function loadMusic() {
   if (requestedMusic === state.musicToken) return;
-  requestedMusic = state.musicToken; cancelAnimationFrame(rampFrame);
-  if (!requestedMusic || !state.musicId) { activeMusic = null; destroySlot(0); destroySlot(1); musicStatus('背景音樂已停止'); return; }
+  requestedMusic = state.musicToken;
+  if (!requestedMusic || !state.musicId) { clearTimeout(rampFrame); activeMusic = null; destroySlot(0); destroySlot(1); musicStatus('背景音樂已停止'); return; }
   const index = activeMusic?.index === 0 ? 1 : 0; destroySlot(index);
   const container = document.createElement('div'); container.className = 'deck';
   const target = document.createElement('div'); container.append(target); byId('music-decks').append(container);
-  const slot = { index, token: requestedMusic, container, target, player: null, level: 0, timeout: null, loopTimer: null, endedAt: 0 }; slots[index] = slot;
+  const slot = { index, token: requestedMusic, container, target, player: null, level: 0, sentLevel: 0, timeout: null, loopTimer: null, startTimer: null, endedAt: 0 }; slots[index] = slot;
   container.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   musicStatus('載入下一首；開始播放後才淡出目前音樂…');
   slot.timeout = setTimeout(() => failMusic(slot, '音樂未成功開始（30 秒）。'), 30000);
@@ -65,6 +66,7 @@ async function loadMusic() {
       },
       change: (code, player) => {
         if (slots[index] !== slot) return;
+        if (code !== 1) { clearTimeout(slot.startTimer); slot.startTimer = null; }
         if (code === 0 && activeMusic !== slot) { failMusic(slot, 'YouTube 在音樂尚未開始前就回報結束。'); return; }
         if (code === 0 && activeMusic === slot) {
           if (state.musicPaused || state.mode === 'video') return;
@@ -84,7 +86,16 @@ async function loadMusic() {
           else musicStatus('背景音樂播放中；換投影片不會重新開始。');
           return;
         }
-        clearTimeout(slot.timeout); activeMusic = slot; lastMusicControls = ''; musicControls();
+        if (slot.startTimer) return;
+        // Keep the current song audible until the new player has actually stayed in PLAYING.
+        slot.startTimer = setTimeout(() => {
+          slot.startTimer = null;
+          if (slots[index] !== slot || slot.token !== requestedMusic) return;
+          try {
+            if (player.getPlayerState() !== 1) return;
+            clearTimeout(slot.timeout); activeMusic = slot; musicSettled(slot); lastMusicControls = ''; musicControls();
+          } catch { failMusic(slot, '無法確認新音樂的播放狀態。'); }
+        }, 400);
       },
       error: code => failMusic(slot, window.youtubeError(code)),
     });
@@ -95,7 +106,7 @@ function musicControls() {
   if (!state || !activeMusic?.player) return;
   const key = JSON.stringify([activeMusic.token, state.mode === 'video', state.musicPaused, state.musicVolume, state.fadeMs]);
   if (key === lastMusicControls) return; lastMusicControls = key;
-  cancelAnimationFrame(rampFrame);
+  clearTimeout(rampFrame);
   const chosen = activeMusic, hold = state.musicPaused || state.mode === 'video';
   const destination = hold ? 0 : state.musicVolume;
   if (!hold) { try {
@@ -111,16 +122,17 @@ function musicControls() {
       if (!slot?.player) return;
       const target = slot === chosen ? destination : 0;
       slot.level = from[index] + (target - from[index]) * progress;
-      try { slot.player.setVolume(slot.level); } catch {}
+      const volume = Math.round(slot.level);
+      if (volume !== slot.sentLevel) { try { slot.player.setVolume(volume); slot.sentLevel = volume; } catch {} }
     });
-    if (progress < 1) rampFrame = requestAnimationFrame(tick);
+    if (progress < 1) rampFrame = setTimeout(tick, 50);
     else {
       slots.forEach((slot, index) => { if (slot && slot !== chosen && slot.token !== requestedMusic) destroySlot(index); });
       if (hold) { try { chosen.player.pauseVideo(); } catch {} }
-      musicStatus(state.mode === 'video' ? '影片播放中：音樂已淡出並暫停，影片結束後恢復原位置。' : state.musicPaused ? '背景音樂已淡出並暫停。' : '背景音樂播放中；換投影片不會重新開始。');
+      if (chosen.token === requestedMusic || hold) musicStatus(state.mode === 'video' ? '影片播放中：音樂已淡出並暫停，影片結束後恢復原位置。' : state.musicPaused ? '背景音樂已淡出並暫停。' : '背景音樂播放中；換投影片不會重新開始。');
     }
   };
-  rampFrame = requestAnimationFrame(tick);
+  rampFrame = setTimeout(tick, 50);
 }
 function render(next) {
   state = next;
@@ -162,4 +174,4 @@ for (const kind of ['music', 'video']) {
   };
 }
 window.playerApp.onState(render); window.playerApp.state().then(render);
-window.addEventListener('beforeunload', () => { cancelAnimationFrame(rampFrame); destroySlot(0); destroySlot(1); });
+window.addEventListener('beforeunload', () => { clearTimeout(rampFrame); destroySlot(0); destroySlot(1); });

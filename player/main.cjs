@@ -16,6 +16,7 @@ const preferences = path.join(app.getPath('userData'), 'player-preferences.json'
 let controller, output, preview, previewTimer, previewCapturing = false, previewAt = 0, account, youtube, websites, helper, captureTimer, captureEpoch = 0, busy = false, exiting = false, server, uiOrigin;
 app.on('second-instance', () => { if (controller && !controller.isDestroyed()) { controller.show(); controller.focus(); } });
 let measuredFrames = 0, measuredAt = Date.now();
+let musicPriorityUntil = 0, preferenceWrites = Promise.resolve();
 let saved = {};
 try { saved = JSON.parse(fs.readFileSync(preferences, 'utf8')); } catch {}
 const state = {
@@ -40,8 +41,12 @@ function persist() {
   const data = {};
   for (const key of ['websiteURL', 'videoURL', 'musicURL', 'sourceName', 'quality', 'fps', 'musicVolume', 'videoVolume', 'fadeMs']) data[key] = state[key];
   data.musicLibrary = state.musicLibrary; data.videoLibrary = state.videoLibrary;
-  fs.mkdirSync(path.dirname(preferences), { recursive: true });
-  fs.writeFileSync(preferences + '.tmp', JSON.stringify(data)); fs.renameSync(preferences + '.tmp', preferences);
+  const snapshot = JSON.stringify(data);
+  preferenceWrites = preferenceWrites.catch(() => {}).then(async () => {
+    await fs.promises.writeFile(preferences + '.tmp', snapshot);
+    await fs.promises.rename(preferences + '.tmp', preferences);
+  });
+  return preferenceWrites;
 }
 function publish() {
   for (const win of [controller, output]) if (win && !win.isDestroyed()) win.webContents.send('player-state', { ...state, busy });
@@ -91,7 +96,7 @@ function createOutput() {
   return output;
 }
 function previewImage(image) {
-  if (!preview || preview.isDestroyed() || !preview.isVisible() || image.isEmpty() || Date.now() - previewAt < 200) return;
+  if (!preview || preview.isDestroyed() || !preview.isVisible() || image.isEmpty() || Date.now() - previewAt < (Date.now() < musicPriorityUntil ? 500 : 200)) return;
   previewAt = Date.now();
   preview.webContents.send('player-preview', 'data:image/jpeg;base64,' + image.resize({ width: 800, quality: 'good' }).toJPEG(85).toString('base64'));
 }
@@ -170,7 +175,9 @@ async function startOMT() {
       if (epoch !== captureEpoch || helper !== child) return;
       if (!image.isEmpty()) {
         previewImage(image);
-        const bytes = image.resize({ width, height, quality: 'good' }).toBitmap({ scaleFactor: 1 });
+        const size = image.getSize();
+        const frame = size.width === width && size.height === height ? image : image.resize({ width, height, quality: 'good' });
+        const bytes = frame.toBitmap({ scaleFactor: 1 });
         if (bytes.length !== width * height * 4) throw Error('畫面尺寸不符，請重新開始 OMT。');
         const header = Buffer.alloc(8); header.writeInt32LE(width); header.writeInt32LE(height, 4);
         await sendBytes(child.stdin, header); await sendBytes(child.stdin, bytes); measuredFrames++;
@@ -179,7 +186,8 @@ async function startOMT() {
     } catch (error) {
       if (epoch === captureEpoch) { await stopOMT(); state.status = error.message || 'OMT 擷取已停止。'; publish(); } return;
     }
-    if (epoch === captureEpoch) captureTimer = setTimeout(capture, Math.max(0, 1000 / state.fps - (Date.now() - began)));
+    const limit = Date.now() < musicPriorityUntil ? Math.min(15, state.fps) : state.fps;
+    if (epoch === captureEpoch) captureTimer = setTimeout(capture, Math.max(0, 1000 / limit - (Date.now() - began)));
   };
   captureTimer = setTimeout(capture, 0);
 }
@@ -196,12 +204,14 @@ async function stopOMT() {
   state.status = 'OMT 已停止，最後已送出黑畫面。'; publish();
 }
 function stopPlayback() {
+  musicPriorityUntil = 0;
   state.mode = 'black'; state.websiteEnabled = false; state.videoPaused = true; state.musicPaused = true;
   state.musicToken = ''; state.videoToken = ''; state.musicId = ''; state.videoId = ''; state.status = '播放已停止；OMT 開啟時維持黑畫面。'; publish();
 }
 function playMedia(kind, url, title = '') {
   const id = videoID(url);
   if (kind === 'music') {
+    musicPriorityUntil = Date.now() + 35000;
     state.musicId = id; state.musicURL = String(url).trim(); state.musicToken = token(); state.musicPaused = false; state.musicTitle = title;
   } else {
     state.videoId = id; state.videoURL = String(url).trim(); state.videoToken = token(); state.videoPaused = false;
@@ -252,7 +262,7 @@ ipcMain.handle('player-action', async (event, request) => {
       case 'pause-video': state.videoPaused = !state.videoPaused; break;
       case 'stop-video': state.mode = state.websiteEnabled ? 'web' : 'black'; state.videoToken = ''; state.status = '影片已停止，背景音樂恢復。'; break;
       case 'pause-music': state.musicPaused = !state.musicPaused; break;
-      case 'stop-music': state.musicPaused = true; state.musicToken = ''; state.musicId = ''; break;
+      case 'stop-music': state.musicPaused = true; state.musicToken = ''; state.musicId = ''; musicPriorityUntil = 0; break;
       case 'stop-all': stopPlayback(); break;
       case 'video-volume': state.videoVolume = level(value); break;
       case 'music-volume': state.musicVolume = level(value); break;
@@ -269,12 +279,13 @@ ipcMain.handle('player-action', async (event, request) => {
       case 'stop-omt': busy = true; publish(); try { await stopOMT(); } finally { busy = false; } break;
       default: throw Error('不允許的操作。');
     }
-    persist(); publish(); return { ok: true };
+    await persist(); publish(); return { ok: true };
   } catch (error) { publish(); return { ok: false, error: error.message || '操作未完成。' }; }
 });
 ipcMain.on('player-report', (event, data) => {
   if (!trusted(event) || !data || typeof data.event !== 'string') return;
   if (event.sender === controller?.webContents) {
+    if (data.event === 'music-settled' && data.token === state.musicToken) musicPriorityUntil = Date.now() + state.fadeMs + 1000;
     if (data.event === 'music-status' && typeof data.message === 'string') { state.musicStatus = data.message.slice(0, 160); publish(); } return;
   }
   if (event.sender !== output?.webContents || data.token !== state.videoToken || state.mode !== 'video') return;
@@ -309,7 +320,7 @@ app.whenReady().then(async () => {
   controller.on('close', event => {
     if (exiting) return;
     event.preventDefault(); exiting = true; clearInterval(previewTimer); stopPlayback();
-    stopOMT().finally(async () => { youtube.flushStorageData(); await youtube.cookies.flushStore().catch(() => {}); server?.close(); app.quit(); });
+    stopOMT().finally(async () => { await preferenceWrites.catch(() => {}); youtube.flushStorageData(); await youtube.cookies.flushStore().catch(() => {}); server?.close(); app.quit(); });
   });
 });
 app.on('window-all-closed', () => app.quit());
