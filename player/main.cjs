@@ -13,7 +13,7 @@ app.setPath('userData', profilePath);
 app.commandLine.appendSwitch('disable-background-media-suspend');
 if (!app.requestSingleInstanceLock()) app.exit(0);
 const preferences = path.join(app.getPath('userData'), 'player-preferences.json');
-let controller, output, account, youtube, websites, helper, captureTimer, captureEpoch = 0, busy = false, exiting = false, server, uiOrigin;
+let controller, output, preview, previewTimer, previewCapturing = false, previewAt = 0, account, youtube, websites, helper, captureTimer, captureEpoch = 0, busy = false, exiting = false, server, uiOrigin;
 app.on('second-instance', () => { if (controller && !controller.isDestroyed()) { controller.show(); controller.focus(); } });
 let measuredFrames = 0, measuredAt = Date.now();
 let saved = {};
@@ -52,7 +52,8 @@ function trusted(event) {
 }
 async function serveUI() {
   const files = { '/control.html': 'text/html; charset=utf-8', '/output.html': 'text/html; charset=utf-8', '/control.js': 'text/javascript; charset=utf-8',
-    '/output.js': 'text/javascript; charset=utf-8', '/youtube.js': 'text/javascript; charset=utf-8', '/style.css': 'text/css; charset=utf-8' };
+    '/output.js': 'text/javascript; charset=utf-8', '/youtube.js': 'text/javascript; charset=utf-8', '/style.css': 'text/css; charset=utf-8',
+    '/preview.html': 'text/html; charset=utf-8', '/preview.js': 'text/javascript; charset=utf-8' };
   server = http.createServer((request, response) => {
     let route; try { route = new URL(request.url, 'http://localhost').pathname; } catch { response.writeHead(400); return response.end(); }
     if (request.method !== 'GET' || !files[route]) { response.writeHead(404); return response.end(); }
@@ -89,6 +90,25 @@ function createOutput() {
   output.loadURL(uiOrigin + '/output.html');
   return output;
 }
+function previewImage(image) {
+  if (!preview || preview.isDestroyed() || !preview.isVisible() || image.isEmpty() || Date.now() - previewAt < 200) return;
+  previewAt = Date.now();
+  preview.webContents.send('player-preview', 'data:image/jpeg;base64,' + image.resize({ width: 800, quality: 'good' }).toJPEG(85).toString('base64'));
+}
+function showPreview() {
+  if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); return; }
+  preview = new BrowserWindow({ title: 'OMT 小型預覽', width: 820, height: 310, minWidth: 420, minHeight: 180,
+    backgroundColor: '#000000', webPreferences: preferencesFor(youtube) });
+  preview.setMenu(null); secure(preview, false);
+  preview.on('close', event => { if (!exiting) { event.preventDefault(); preview.hide(); } });
+  preview.loadURL(uiOrigin + '/preview.html');
+}
+async function previewWithoutOMT() {
+  if (exiting || helper || previewCapturing || !preview?.isVisible() || !output || output.isDestroyed()) return;
+  previewCapturing = true;
+  try { const image = await output.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }); previewImage(image); }
+  catch {} finally { previewCapturing = false; }
+}
 function showAccount(url = 'https://www.youtube.com/') {
   if (account && !account.isDestroyed()) { account.show(); account.focus(); return; }
   account = new BrowserWindow({ width: 1100, height: 780, title: 'YouTube 登入／帳號',
@@ -118,7 +138,7 @@ function sendBytes(stream, bytes) {
 }
 async function startOMT() {
   if (helper) return;
-  const [width, height] = formats[state.quality]; const win = createOutput(); win.setContentSize(width, height);
+  const [width, height] = formats[state.quality]; const win = createOutput(); win.setContentSize(width, height); showPreview();
   const native = path.join(process.resourcesPath, 'app.asar.unpacked', 'native');
   const directory = fs.existsSync(path.join(native, 'OmtVideoSender.exe')) ? native : path.join(__dirname, 'native');
   const child = spawn(path.join(directory, 'OmtVideoSender.exe'), [sourceName(state.sourceName), String(width), String(height), String(state.fps)],
@@ -149,6 +169,7 @@ async function startOMT() {
       const image = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
       if (epoch !== captureEpoch || helper !== child) return;
       if (!image.isEmpty()) {
+        previewImage(image);
         const bytes = image.resize({ width, height, quality: 'good' }).toBitmap({ scaleFactor: 1 });
         if (bytes.length !== width * height * 4) throw Error('畫面尺寸不符，請重新開始 OMT。');
         const header = Buffer.alloc(8); header.writeInt32LE(width); header.writeInt32LE(height, 4);
@@ -240,8 +261,8 @@ ipcMain.handle('player-action', async (event, request) => {
       case 'format':
         if (helper || !formats[value?.quality] || ![30, 60].includes(value?.fps)) throw Error('請先停止 OMT，再選擇畫質與幀率。');
         state.quality = value.quality; state.fps = value.fps; state.sourceName = sourceName(value.name); break;
-      case 'show-output': createOutput().show(); output.focus(); break;
-      case 'hide-output': output?.hide(); break;
+      case 'show-output': createOutput(); showPreview(); break;
+      case 'hide-output': preview?.hide(); break;
       case 'login': showAccount(); break;
       case 'logout': busy = true; publish(); try { await logout(); } finally { busy = false; } break;
       case 'start-omt': busy = true; publish(); try { await startOMT(); } catch (error) { await stopOMT(); throw error; } finally { busy = false; } break;
@@ -284,9 +305,10 @@ app.whenReady().then(async () => {
     backgroundColor: '#101722', webPreferences: preferencesFor(youtube) });
   controller.setMenu(null); secure(controller, false);
   controller.webContents.on('did-finish-load', publish); controller.loadURL(uiOrigin + '/control.html');
+  showPreview(); previewTimer = setInterval(previewWithoutOMT, 250);
   controller.on('close', event => {
     if (exiting) return;
-    event.preventDefault(); exiting = true; stopPlayback();
+    event.preventDefault(); exiting = true; clearInterval(previewTimer); stopPlayback();
     stopOMT().finally(async () => { youtube.flushStorageData(); await youtube.cookies.flushStore().catch(() => {}); server?.close(); app.quit(); });
   });
 });

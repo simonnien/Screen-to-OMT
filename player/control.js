@@ -34,14 +34,16 @@ async function action(name, value) {
 function musicStatus(message) { window.playerApp.report({ event: 'music-status', message }); }
 function destroySlot(index) {
   const slot = slots[index]; if (!slot) return;
-  clearTimeout(slot.timeout); try { slot.player?.mute(); slot.player?.pauseVideo(); slot.player?.destroy(); } catch {}
+  clearTimeout(slot.timeout); clearTimeout(slot.loopTimer); try { slot.player?.mute(); slot.player?.pauseVideo(); slot.player?.destroy(); } catch {}
   slot.container.remove(); slots[index] = null;
 }
 function failMusic(slot, message) {
   if (slots[slot.index] !== slot) return;
-  if (activeMusic === slot) activeMusic = null;
-  destroySlot(slot.index); lastMusicControls = ''; musicControls();
-  musicStatus(message + (activeMusic ? '目前音樂繼續播放。' : '請換另一個網址或確認 YouTube 登入。'));
+  clearTimeout(slot.timeout); clearTimeout(slot.loopTimer);
+  if (activeMusic === slot) { cancelAnimationFrame(rampFrame); activeMusic = null; slot.level = 0; try { slot.player?.mute(); } catch {} }
+  lastMusicControls = ''; musicControls();
+  // Keep the iframe and its actual error visible; a manual Play can recover autoplay restrictions.
+  musicStatus(message + (activeMusic ? '目前音樂繼續播放。' : '播放器保留在下方，可按播放重試；或重新選播。'));
 }
 async function loadMusic() {
   if (requestedMusic === state.musicToken) return;
@@ -50,21 +52,38 @@ async function loadMusic() {
   const index = activeMusic?.index === 0 ? 1 : 0; destroySlot(index);
   const container = document.createElement('div'); container.className = 'deck';
   const target = document.createElement('div'); container.append(target); byId('music-decks').append(container);
-  const slot = { index, token: requestedMusic, container, target, player: null, level: 0, timeout: null }; slots[index] = slot;
+  const slot = { index, token: requestedMusic, container, target, player: null, level: 0, timeout: null, loopTimer: null, endedAt: 0 }; slots[index] = slot;
+  container.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   musicStatus('載入下一首；開始播放後才淡出目前音樂…');
-  slot.timeout = setTimeout(() => failMusic(slot, '載入音樂逾時。'), 20000);
+  slot.timeout = setTimeout(() => failMusic(slot, '音樂未成功開始（30 秒）。'), 30000);
   try {
     const player = await window.createYouTube(target, state.musicId, {
       ready: player => {
-        if (slots[index] !== slot) return;
-        slot.player = player; player.setVolume(0); player.unMute(); player.playVideo();
+        if (slots[index] !== slot) { player.destroy(); return; }
+        // Request playback muted first. Only the playing event may unmute and start the fade.
+        slot.player = player; player.setVolume(0); player.mute(); player.playVideo();
       },
       change: (code, player) => {
         if (slots[index] !== slot) return;
+        if (code === 0 && activeMusic !== slot) { failMusic(slot, 'YouTube 在音樂尚未開始前就回報結束。'); return; }
         if (code === 0 && activeMusic === slot) {
-          player.seekTo(0, true); if (!state.musicPaused && state.mode !== 'video') player.playVideo(); return;
+          if (state.musicPaused || state.mode === 'video') return;
+          const now = Date.now();
+          if (now - slot.endedAt < 1500) { failMusic(slot, '音樂立即結束，未能正常循環。'); return; }
+          slot.endedAt = now;
+          musicStatus('本首音樂已結束，正在重新循環…');
+          clearTimeout(slot.loopTimer);
+          slot.loopTimer = setTimeout(() => {
+            if (slots[index] !== slot || activeMusic !== slot || state.musicPaused || state.mode === 'video') return;
+            try { player.seekTo(0, true); player.playVideo(); } catch { failMusic(slot, '循環播放失敗。'); }
+          }, 150); return;
         }
-        if (code !== 1 || activeMusic === slot || slot.token !== requestedMusic) return;
+        if (code !== 1 || slot.token !== requestedMusic) return;
+        if (activeMusic === slot) {
+          if (state.musicPaused || state.mode === 'video') player.pauseVideo();
+          else musicStatus('背景音樂播放中；換投影片不會重新開始。');
+          return;
+        }
         clearTimeout(slot.timeout); activeMusic = slot; lastMusicControls = ''; musicControls();
       },
       error: code => failMusic(slot, window.youtubeError(code)),
@@ -79,7 +98,11 @@ function musicControls() {
   cancelAnimationFrame(rampFrame);
   const chosen = activeMusic, hold = state.musicPaused || state.mode === 'video';
   const destination = hold ? 0 : state.musicVolume;
-  if (!hold) { try { if (chosen.player.getPlayerState() !== 1) chosen.player.playVideo(); } catch {} }
+  if (!hold) { try {
+    if (chosen.player.getPlayerState() === 0) chosen.player.seekTo(0, true);
+    chosen.player.unMute();
+    if (chosen.player.getPlayerState() !== 1) chosen.player.playVideo();
+  } catch {} }
   const from = slots.map(slot => slot?.level || 0), start = performance.now(), duration = state.fadeMs;
   const tick = () => {
     if (activeMusic !== chosen || slots[chosen.index] !== chosen) return;
@@ -92,7 +115,7 @@ function musicControls() {
     });
     if (progress < 1) rampFrame = requestAnimationFrame(tick);
     else {
-      slots.forEach((slot, index) => { if (slot && slot !== chosen) destroySlot(index); });
+      slots.forEach((slot, index) => { if (slot && slot !== chosen && slot.token !== requestedMusic) destroySlot(index); });
       if (hold) { try { chosen.player.pauseVideo(); } catch {} }
       musicStatus(state.mode === 'video' ? '影片播放中：音樂已淡出並暫停，影片結束後恢復原位置。' : state.musicPaused ? '背景音樂已淡出並暫停。' : '背景音樂播放中；換投影片不會重新開始。');
     }

@@ -17,7 +17,10 @@ window.createYouTube = async (element, id, handlers = {}, controls = 1) => {
     events: { onReady: event => handlers.ready?.(event.target), onStateChange: event => handlers.change?.(event.data, event.target),
       onError: event => handlers.error?.(event.data), onAutoplayBlocked: () => handlers.error?.('autoplay') } });
 };
-window.youtubeError = code => code === 101 || code === 150 ? '此影片不允許嵌入，請換另一支影片。'
+window.youtubeError = code => code === 101 || code === 150 ? `此影片不允許嵌入（${code}），請換另一支影片。`
+  : code === 2 ? 'YouTube 網址或影片識別碼無效（2）。'
+  : code === 5 ? 'YouTube HTML5 播放器無法播放（5）。'
+  : code === 100 ? 'YouTube 影片不存在、已刪除或為私人影片（100）。'
   : code === 153 ? 'YouTube 無法辨識播放器來源（153）。'
   : code === 'autoplay' ? 'YouTube 阻擋自動播放，請在播放器按播放。'
-  : 'YouTube 無法播放，請確認網路、影片可見性或登入限制。';
+  : `YouTube 無法播放（${code}），請確認網路、影片可見性或登入限制。`;
