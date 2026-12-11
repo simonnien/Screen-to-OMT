@@ -30,7 +30,7 @@ async function main() {
   } else if (!fs.existsSync(path.join(runtime, 'Web-YouTube-to-OMT.exe'))) throw Error('No existing runtime to repack');
   fs.mkdirSync(path.join(runtime, 'resources'), { recursive: true });
   const stage = path.join(root, '.cache', 'app-' + Date.now()); fs.mkdirSync(stage, { recursive: true });
-  for (const name of ['package.json', 'main.cjs', 'rules.cjs', 'preload.cjs', 'youtube.js', 'control.js', 'control.html', 'output.js', 'output.html', 'style.css', 'LICENSE', 'THIRD_PARTY.md']) fs.copyFileSync(path.join(root, name), path.join(stage, name));
+  for (const name of ['package.json', 'main.cjs', 'rules.cjs', 'preload.cjs', 'youtube.js', 'control.js', 'control.html', 'output.js', 'output.html', 'preview.js', 'preview.html', 'style.css', 'LICENSE', 'THIRD_PARTY.md']) fs.copyFileSync(path.join(root, name), path.join(stage, name));
   fs.cpSync(native, path.join(stage, 'native'), { recursive: true });
   await asar.createPackageWithOptions(stage, path.join(runtime, 'resources', 'app.asar'), { unpackDir: 'native' });
   fs.copyFileSync(path.join(root, 'README.md'), path.join(runtime, '使用說明.md'));
