@@ -45,6 +45,7 @@ static class AudioChecks {
         try {
             Expect(first,a,.5f,-.25f); Expect(second,b,.5f,-.25f);
             await CheckAndroidProtocol(first,a);
+            await CheckGStreamerPipe(first);
             first.SetAudio(50,false); Expect(first,a,.25f,-.125f); Expect(second,b,.5f,-.25f);
             first.SetAudio(50,true); Expect(first,a,0,0); Expect(second,b,.5f,-.25f);
             first.SetAudio(0,false); Expect(first,a,0,0); first.SetAudio(100,false); Expect(first,a,.5f,-.25f);
@@ -85,6 +86,29 @@ static class AudioChecks {
             // This exact, newly created fixture is under tests/bin; never delete a caller-supplied path.
             string parent=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
             if(Path.GetFullPath(fixture).StartsWith(parent,StringComparison.OrdinalIgnoreCase)) Directory.Delete(fixture,true);
+        }
+    }
+    static async Task CheckGStreamerPipe(InputChannel input) {
+        int packets=0;
+        var source=new PipeAudio(delegate(byte[] pcm,int count) { input.AcceptAudio(pcm,count); Interlocked.Increment(ref packets); },s=>{});
+        source.Start(); IntPtr pipeline=IntPtr.Zero,producer=IntPtr.Zero;
+        try {
+            Native.gst_init(IntPtr.Zero,IntPtr.Zero); IntPtr error;
+            pipeline=Native.gst_parse_launch("appsrc name=audio_source is-live=true format=time caps=\"audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved\" ! "+source.Sink,out error);
+            if(error!=IntPtr.Zero) { string message=Marshal.PtrToStringAnsi(Marshal.ReadIntPtr(error,8)); Native.g_error_free(error); throw new Exception("GStreamer PCM audio pipeline: "+message); }
+            Assert(pipeline!=IntPtr.Zero && Native.gst_element_set_state(pipeline,4)!=0,"GStreamer audio pipeline did not start");
+            producer=Native.gst_bin_get_by_name(pipeline,"audio_source"); Assert(producer!=IntPtr.Zero,"GStreamer producer missing");
+            byte[] pcm=Pcm();
+            for(int n=0;n<100 && packets<3;n++) {
+                IntPtr buffer=Native.gst_buffer_new_allocate(IntPtr.Zero,(UIntPtr)pcm.Length,IntPtr.Zero);
+                Native.gst_buffer_fill(buffer,UIntPtr.Zero,pcm,(UIntPtr)pcm.Length); Native.gst_app_src_push_buffer(producer,buffer);
+                await Task.Delay(10);
+            }
+            Assert(packets>=3,"Bundled GStreamer audio pipeline delivered no PCM");
+        } finally {
+            if(producer!=IntPtr.Zero) Native.gst_object_unref(producer);
+            if(pipeline!=IntPtr.Zero) { Native.gst_element_set_state(pipeline,1); Native.gst_object_unref(pipeline); }
+            source.Stop().GetAwaiter().GetResult();
         }
     }
 }
