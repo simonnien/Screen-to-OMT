@@ -15,14 +15,14 @@ async function main() {
   if (compile.status !== 0) throw Error('OMT helper compilation failed');
   for (const file of ['libomt.dll', 'libvmx.dll', 'libomtnet.dll']) fs.copyFileSync(path.join(repository, 'vendor', 'omt', 'Libraries', 'Winx64', file), path.join(native, file));
   fs.copyFileSync(path.join(repository, 'vendor', 'omt', 'LICENSE.txt'), path.join(native, 'OMT-LICENSE.txt'));
-  const { downloadArtifact } = await import('@electron/get');
-  // @electron/get verifies the official release checksums; do not disable that check.
-  const zip = await downloadArtifact({ version, artifactName: 'electron', platform: 'win32', arch: 'x64' });
   const runtime = path.join(root, 'dist', `Web-YouTube-to-OMT-Windows-${project.version}`);
   const repack = process.argv.includes('--repack');
   if (fs.existsSync(runtime) && fs.readdirSync(runtime).length && !repack) throw Error('Output exists; choose a new version or inspect it before replacing.');
   fs.mkdirSync(runtime, { recursive: true });
   if (!repack) {
+    const { downloadArtifact } = await import('@electron/get');
+    // @electron/get verifies the official release checksums; do not disable that check.
+    const zip = await downloadArtifact({ version, artifactName: 'electron', platform: 'win32', arch: 'x64' });
     const quote = value => "'" + value.replace(/'/g, "''") + "'";
     const extract = spawnSync('powershell.exe', ['-NoProfile', '-Command', `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory(${quote(zip)},${quote(runtime)})`], { stdio: 'inherit' });
     if (extract.status !== 0) throw Error('Electron archive extraction failed');

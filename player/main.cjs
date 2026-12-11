@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const { formats, webURL, videoID, level, sourceName, accountURL } = require('./rules.cjs');
+const { formats, webURL, videoID, level, sourceName, accountURL, mediaItem, mediaLibrary } = require('./rules.cjs');
 
 // Account data belongs to this Windows user and this computer, never the portable ZIP.
 const profilePath = path.join(app.getPath('appData'), 'Screen-to-OMT-Web-Player');
@@ -27,6 +27,9 @@ const state = {
   omt: false, busy: false, omtRate: 0, status: '尚未開始 OMT', musicStatus: '背景音樂尚未開始',
   accountStatus: '登入資料保存在本機；請由 YouTube 頁面確認帳號。'
 };
+state.musicLibrary = mediaLibrary(saved.musicLibrary);
+state.videoLibrary = mediaLibrary(saved.videoLibrary);
+state.musicTitle = ''; state.videoTitle = '';
 if (!formats[state.quality]) state.quality = '540p';
 if (![30, 60].includes(state.fps)) state.fps = 30;
 for (const key of ['musicVolume', 'videoVolume']) { try { state[key] = level(state[key]); } catch { state[key] = 60; } }
@@ -36,6 +39,7 @@ function token() { return `${Date.now()}-${Math.random().toString(16).slice(2)}`
 function persist() {
   const data = {};
   for (const key of ['websiteURL', 'videoURL', 'musicURL', 'sourceName', 'quality', 'fps', 'musicVolume', 'videoVolume', 'fadeMs']) data[key] = state[key];
+  data.musicLibrary = state.musicLibrary; data.videoLibrary = state.videoLibrary;
   fs.mkdirSync(path.dirname(preferences), { recursive: true });
   fs.writeFileSync(preferences + '.tmp', JSON.stringify(data)); fs.renameSync(preferences + '.tmp', preferences);
 }
@@ -174,6 +178,31 @@ function stopPlayback() {
   state.mode = 'black'; state.websiteEnabled = false; state.videoPaused = true; state.musicPaused = true;
   state.musicToken = ''; state.videoToken = ''; state.musicId = ''; state.videoId = ''; state.status = '播放已停止；OMT 開啟時維持黑畫面。'; publish();
 }
+function playMedia(kind, url, title = '') {
+  const id = videoID(url);
+  if (kind === 'music') {
+    state.musicId = id; state.musicURL = String(url).trim(); state.musicToken = token(); state.musicPaused = false; state.musicTitle = title;
+  } else {
+    state.videoId = id; state.videoURL = String(url).trim(); state.videoToken = token(); state.videoPaused = false;
+    state.seek = 0; state.seekToken = ''; state.mode = 'video'; state.time = state.duration = 0;
+    state.videoTitle = title; state.status = '載入左右影片，背景音樂淡出中…'; createOutput();
+  }
+}
+function libraryAction(value) {
+  if (!value || !['music', 'video'].includes(value.kind)) throw Error('清單類型無效。');
+  const key = value.kind + 'Library', list = state[key];
+  const index = list.findIndex(item => item.id === value.id);
+  if (value.operation === 'add') {
+    if (list.length >= 200) throw Error('每份清單最多 200 個項目。');
+    state[key] = [...list, { id: token(), ...mediaItem(value) }];
+  } else {
+    if (index < 0) throw Error('請先選擇清單項目。');
+    if (value.operation === 'update') state[key] = list.map((item, i) => i === index ? { id: item.id, ...mediaItem(value) } : item);
+    else if (value.operation === 'remove') state[key] = list.filter((_item, i) => i !== index);
+    else if (value.operation === 'play') playMedia(value.kind, list[index].url, list[index].name);
+    else throw Error('清單操作無效。');
+  }
+}
 async function logout() {
   const choice = await dialog.showMessageBox(controller, { type: 'question', buttons: ['取消', '登出此工具'], defaultId: 0, cancelId: 0,
     message: '停止播放並登出這個工具的 YouTube？', detail: '只清除此工具的 YouTube 登入資料，不影響 Chrome、Edge 或其他電腦。' });
@@ -196,8 +225,9 @@ ipcMain.handle('player-action', async (event, request) => {
     if (busy && ['start-omt', 'stop-omt', 'format', 'logout'].includes(action)) throw Error('正在開始或停止，請稍候。');
     switch (action) {
       case 'web': state.websiteURL = webURL(value); state.websiteEnabled = true; state.mode = 'web'; createOutput(); break;
-      case 'video': state.videoId = videoID(value); state.videoURL = String(value).trim(); state.videoToken = token(); state.videoPaused = false; state.seek = 0; state.seekToken = ''; state.mode = 'video'; state.time = state.duration = 0; state.status = '載入左右影片，背景音樂淡出中…'; createOutput(); break;
-      case 'music': state.musicId = videoID(value); state.musicURL = String(value).trim(); state.musicToken = token(); state.musicPaused = false; break;
+      case 'video': playMedia('video', value); break;
+      case 'music': playMedia('music', value); break;
+      case 'library': libraryAction(value); break;
       case 'pause-video': state.videoPaused = !state.videoPaused; break;
       case 'stop-video': state.mode = state.websiteEnabled ? 'web' : 'black'; state.videoToken = ''; state.status = '影片已停止，背景音樂恢復。'; break;
       case 'pause-music': state.musicPaused = !state.musicPaused; break;

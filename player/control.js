@@ -2,6 +2,29 @@
 const byId = id => document.getElementById(id);
 let state, initialized = false, activeMusic = null, requestedMusic = '', lastMusicControls = '', rampFrame = 0;
 const slots = [null, null];
+const libraryVersions = { music: '', video: '' };
+function chooseMedia(kind) {
+  const selected = state[kind + 'Library'].find(item => item.id === byId(kind + '-list').value);
+  if (selected) { byId(kind + '-name').value = selected.name; byId(kind + '-url').value = selected.url; }
+}
+function renderLibrary(kind) {
+  const list = state[kind + 'Library'];
+  const version = JSON.stringify(list);
+  if (version !== libraryVersions[kind]) {
+    const select = byId(kind + '-list'), previous = select.value;
+    const options = list.map((item, index) => { const option = document.createElement('option'); option.value = item.id; option.textContent = `${index + 1}. ${item.name}`; return option; });
+    select.replaceChildren(...options);
+    if (list.some(item => item.id === previous)) select.value = previous;
+    else if (list.length) { select.value = list[list.length - 1].id; chooseMedia(kind); }
+    libraryVersions[kind] = version;
+  }
+  const selected = byId(kind + '-list').selectedIndex;
+  for (const suffix of ['update', 'remove', 'play-selected']) byId(kind + '-' + suffix).disabled = selected < 0;
+  byId(kind + '-previous').disabled = selected <= 0;
+  byId(kind + '-next').disabled = selected < 0 || selected >= list.length - 1;
+  const playing = kind === 'music' ? Boolean(state.musicToken) : state.mode === 'video';
+  byId(kind + '-current').textContent = playing ? `目前${kind === 'music' ? '音樂' : '影片'}：${state[kind + 'Title'] || state[kind + 'URL']}` : '目前未播放';
+}
 function clock(value) { return `${Math.floor(value / 60)}:${Math.floor(value % 60).toString().padStart(2, '0')}`; }
 async function action(name, value) {
   byId('error').textContent = '';
@@ -82,6 +105,7 @@ function render(next) {
     initialized = true;
     for (const [id, key] of [['source-name', 'sourceName'], ['website', 'websiteURL'], ['video-url', 'videoURL'], ['music-url', 'musicURL'], ['quality', 'quality'], ['fps', 'fps']]) byId(id).value = state[key];
   }
+  renderLibrary('music'); renderLibrary('video');
   for (const [id, value] of [['music-volume', state.musicVolume], ['video-volume', state.videoVolume], ['fade', state.fadeMs / 1000]]) if (document.activeElement !== byId(id)) byId(id).value = value;
   byId('music-level').textContent = `${state.musicVolume}%`; byId('video-level').textContent = `${state.videoVolume}%`;
   byId('status').textContent = state.status; byId('music-status').textContent = state.musicStatus;
@@ -103,5 +127,16 @@ byId('music-volume').oninput = event => action('music-volume', event.target.valu
 byId('video-volume').oninput = event => action('video-volume', event.target.value);
 byId('fade').onchange = event => action('fade', Number(event.target.value) * 1000);
 byId('seek-button').onclick = () => action('seek', byId('seek').value);
+for (const kind of ['music', 'video']) {
+  byId(kind + '-list').onchange = () => { chooseMedia(kind); renderLibrary(kind); };
+  for (const operation of ['add', 'update', 'remove']) byId(kind + '-' + operation).onclick = () => action('library', {
+    kind, operation, id: byId(kind + '-list').value, name: byId(kind + '-name').value, url: byId(kind + '-url').value
+  });
+  byId(kind + '-play-selected').onclick = () => action('library', { kind, operation: 'play', id: byId(kind + '-list').value });
+  for (const [suffix, step] of [['previous', -1], ['next', 1]]) byId(kind + '-' + suffix).onclick = () => {
+    const select = byId(kind + '-list'), index = select.selectedIndex + step;
+    if (index >= 0 && index < select.options.length) { select.selectedIndex = index; chooseMedia(kind); renderLibrary(kind); }
+  };
+}
 window.playerApp.onState(render); window.playerApp.state().then(render);
 window.addEventListener('beforeunload', () => { cancelAnimationFrame(rampFrame); destroySlot(0); destroySlot(1); });
