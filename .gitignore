@@ -30,6 +30,9 @@
 /tests/reports/
 __pycache__/
 *.py[cod]
+**/node_modules/
+/player/.cache/
+/player/dist/
 
 # Local editor and OS files
 .vs/

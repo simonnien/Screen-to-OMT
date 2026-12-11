@@ -1,0 +1,107 @@
+'use strict';
+const byId = id => document.getElementById(id);
+let state, initialized = false, activeMusic = null, requestedMusic = '', lastMusicControls = '', rampFrame = 0;
+const slots = [null, null];
+function clock(value) { return `${Math.floor(value / 60)}:${Math.floor(value % 60).toString().padStart(2, '0')}`; }
+async function action(name, value) {
+  byId('error').textContent = '';
+  try { const reply = await window.playerApp.action(name, value); if (!reply.ok) byId('error').textContent = reply.error; return reply.ok; }
+  catch { byId('error').textContent = '控制連線已中斷，請重新開啟工具。'; return false; }
+}
+function musicStatus(message) { window.playerApp.report({ event: 'music-status', message }); }
+function destroySlot(index) {
+  const slot = slots[index]; if (!slot) return;
+  clearTimeout(slot.timeout); try { slot.player?.mute(); slot.player?.pauseVideo(); slot.player?.destroy(); } catch {}
+  slot.container.remove(); slots[index] = null;
+}
+function failMusic(slot, message) {
+  if (slots[slot.index] !== slot) return;
+  if (activeMusic === slot) activeMusic = null;
+  destroySlot(slot.index); lastMusicControls = ''; musicControls();
+  musicStatus(message + (activeMusic ? '目前音樂繼續播放。' : '請換另一個網址或確認 YouTube 登入。'));
+}
+async function loadMusic() {
+  if (requestedMusic === state.musicToken) return;
+  requestedMusic = state.musicToken; cancelAnimationFrame(rampFrame);
+  if (!requestedMusic || !state.musicId) { activeMusic = null; destroySlot(0); destroySlot(1); musicStatus('背景音樂已停止'); return; }
+  const index = activeMusic?.index === 0 ? 1 : 0; destroySlot(index);
+  const container = document.createElement('div'); container.className = 'deck';
+  const target = document.createElement('div'); container.append(target); byId('music-decks').append(container);
+  const slot = { index, token: requestedMusic, container, target, player: null, level: 0, timeout: null }; slots[index] = slot;
+  musicStatus('載入下一首；開始播放後才淡出目前音樂…');
+  slot.timeout = setTimeout(() => failMusic(slot, '載入音樂逾時。'), 20000);
+  try {
+    const player = await window.createYouTube(target, state.musicId, {
+      ready: player => {
+        if (slots[index] !== slot) return;
+        slot.player = player; player.setVolume(0); player.unMute(); player.playVideo();
+      },
+      change: (code, player) => {
+        if (slots[index] !== slot) return;
+        if (code === 0 && activeMusic === slot) {
+          player.seekTo(0, true); if (!state.musicPaused && state.mode !== 'video') player.playVideo(); return;
+        }
+        if (code !== 1 || activeMusic === slot || slot.token !== requestedMusic) return;
+        clearTimeout(slot.timeout); activeMusic = slot; lastMusicControls = ''; musicControls();
+      },
+      error: code => failMusic(slot, window.youtubeError(code)),
+    });
+    if (slots[index] !== slot) player.destroy(); else slot.player = player;
+  } catch (error) { failMusic(slot, error.message); }
+}
+function musicControls() {
+  if (!state || !activeMusic?.player) return;
+  const key = JSON.stringify([activeMusic.token, state.mode === 'video', state.musicPaused, state.musicVolume, state.fadeMs]);
+  if (key === lastMusicControls) return; lastMusicControls = key;
+  cancelAnimationFrame(rampFrame);
+  const chosen = activeMusic, hold = state.musicPaused || state.mode === 'video';
+  const destination = hold ? 0 : state.musicVolume;
+  if (!hold) { try { if (chosen.player.getPlayerState() !== 1) chosen.player.playVideo(); } catch {} }
+  const from = slots.map(slot => slot?.level || 0), start = performance.now(), duration = state.fadeMs;
+  const tick = () => {
+    if (activeMusic !== chosen || slots[chosen.index] !== chosen) return;
+    const progress = duration > 0 ? Math.min(1, (performance.now() - start) / duration) : 1;
+    slots.forEach((slot, index) => {
+      if (!slot?.player) return;
+      const target = slot === chosen ? destination : 0;
+      slot.level = from[index] + (target - from[index]) * progress;
+      try { slot.player.setVolume(slot.level); } catch {}
+    });
+    if (progress < 1) rampFrame = requestAnimationFrame(tick);
+    else {
+      slots.forEach((slot, index) => { if (slot && slot !== chosen) destroySlot(index); });
+      if (hold) { try { chosen.player.pauseVideo(); } catch {} }
+      musicStatus(state.mode === 'video' ? '影片播放中：音樂已淡出並暫停，影片結束後恢復原位置。' : state.musicPaused ? '背景音樂已淡出並暫停。' : '背景音樂播放中；換投影片不會重新開始。');
+    }
+  };
+  rampFrame = requestAnimationFrame(tick);
+}
+function render(next) {
+  state = next;
+  if (!initialized) {
+    initialized = true;
+    for (const [id, key] of [['source-name', 'sourceName'], ['website', 'websiteURL'], ['video-url', 'videoURL'], ['music-url', 'musicURL'], ['quality', 'quality'], ['fps', 'fps']]) byId(id).value = state[key];
+  }
+  for (const [id, value] of [['music-volume', state.musicVolume], ['video-volume', state.videoVolume], ['fade', state.fadeMs / 1000]]) if (document.activeElement !== byId(id)) byId(id).value = value;
+  byId('music-level').textContent = `${state.musicVolume}%`; byId('video-level').textContent = `${state.videoVolume}%`;
+  byId('status').textContent = state.status; byId('music-status').textContent = state.musicStatus;
+  byId('account-status').textContent = state.accountStatus; byId('rate').textContent = state.omt ? `傳送中 · ${state.omtRate} fps` : '';
+  byId('time').textContent = `${clock(state.time)}／${clock(state.duration)}`;
+  byId('start-omt').disabled = state.omt || state.busy; byId('stop-omt').disabled = !state.omt || state.busy;
+  for (const id of ['source-name', 'quality', 'fps']) byId(id).disabled = state.omt || state.busy;
+  byId('pause-video').disabled = state.mode !== 'video'; byId('pause-video').textContent = state.videoPaused ? '繼續影片' : '暫停影片';
+  byId('pause-music').textContent = state.musicPaused ? '恢復音樂' : '淡出／暫停音樂';
+  byId('login').disabled = byId('logout').disabled = state.busy;
+  loadMusic(); musicControls();
+}
+byId('start-omt').onclick = async () => { if (await action('format', { name: byId('source-name').value, quality: byId('quality').value, fps: Number(byId('fps').value) })) action('start-omt'); };
+for (const [id, name] of [['stop-omt', 'stop-omt'], ['show-output', 'show-output'], ['hide-output', 'hide-output'], ['black', 'stop-all'], ['pause-video', 'pause-video'], ['stop-video', 'stop-video'], ['pause-music', 'pause-music'], ['stop-music', 'stop-music'], ['login', 'login'], ['logout', 'logout']]) byId(id).onclick = () => action(name);
+byId('show-web').onclick = () => action('web', byId('website').value);
+byId('play-video').onclick = () => action('video', byId('video-url').value);
+byId('play-music').onclick = () => action('music', byId('music-url').value);
+byId('music-volume').oninput = event => action('music-volume', event.target.value);
+byId('video-volume').oninput = event => action('video-volume', event.target.value);
+byId('fade').onchange = event => action('fade', Number(event.target.value) * 1000);
+byId('seek-button').onclick = () => action('seek', byId('seek').value);
+window.playerApp.onState(render); window.playerApp.state().then(render);
+window.addEventListener('beforeunload', () => { cancelAnimationFrame(rampFrame); destroySlot(0); destroySlot(1); });

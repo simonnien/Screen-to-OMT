@@ -1,0 +1,263 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, session, dialog } = require('electron');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { formats, webURL, videoID, level, sourceName, accountURL } = require('./rules.cjs');
+
+// Account data belongs to this Windows user and this computer, never the portable ZIP.
+const profilePath = path.join(app.getPath('appData'), 'Screen-to-OMT-Web-Player');
+fs.mkdirSync(profilePath, { recursive: true });
+app.setPath('userData', profilePath);
+app.commandLine.appendSwitch('disable-background-media-suspend');
+if (!app.requestSingleInstanceLock()) app.exit(0);
+const preferences = path.join(app.getPath('userData'), 'player-preferences.json');
+let controller, output, account, youtube, websites, helper, captureTimer, captureEpoch = 0, busy = false, exiting = false, server, uiOrigin;
+app.on('second-instance', () => { if (controller && !controller.isDestroyed()) { controller.show(); controller.focus(); } });
+let measuredFrames = 0, measuredAt = Date.now();
+let saved = {};
+try { saved = JSON.parse(fs.readFileSync(preferences, 'utf8')); } catch {}
+const state = {
+  websiteURL: '', videoURL: '', musicURL: '', sourceName: 'Web YouTube 32x9', quality: '540p', fps: 30,
+  musicVolume: 60, videoVolume: 100, fadeMs: 800,
+  ...Object.fromEntries(Object.entries(saved).filter(([key]) => ['websiteURL', 'videoURL', 'musicURL', 'sourceName', 'quality', 'fps', 'musicVolume', 'videoVolume', 'fadeMs'].includes(key))),
+  mode: 'black', websiteEnabled: false, videoId: '', videoToken: '', videoPaused: false,
+  musicId: '', musicToken: '', musicPaused: true, seek: 0, seekToken: '', time: 0, duration: 0,
+  omt: false, busy: false, omtRate: 0, status: '尚未開始 OMT', musicStatus: '背景音樂尚未開始',
+  accountStatus: '登入資料保存在本機；請由 YouTube 頁面確認帳號。'
+};
+if (!formats[state.quality]) state.quality = '540p';
+if (![30, 60].includes(state.fps)) state.fps = 30;
+for (const key of ['musicVolume', 'videoVolume']) { try { state[key] = level(state[key]); } catch { state[key] = 60; } }
+try { state.fadeMs = level(state.fadeMs, 5000); } catch { state.fadeMs = 800; }
+try { state.sourceName = sourceName(state.sourceName); } catch { state.sourceName = 'Web YouTube 32x9'; }
+function token() { return `${Date.now()}-${Math.random().toString(16).slice(2)}`; }
+function persist() {
+  const data = {};
+  for (const key of ['websiteURL', 'videoURL', 'musicURL', 'sourceName', 'quality', 'fps', 'musicVolume', 'videoVolume', 'fadeMs']) data[key] = state[key];
+  fs.mkdirSync(path.dirname(preferences), { recursive: true });
+  fs.writeFileSync(preferences + '.tmp', JSON.stringify(data)); fs.renameSync(preferences + '.tmp', preferences);
+}
+function publish() {
+  for (const win of [controller, output]) if (win && !win.isDestroyed()) win.webContents.send('player-state', { ...state, busy });
+}
+function trusted(event) {
+  try { const url = new URL(event.senderFrame.url); return url.origin === uiOrigin && ['/control.html', '/output.html'].includes(url.pathname); }
+  catch { return false; }
+}
+async function serveUI() {
+  const files = { '/control.html': 'text/html; charset=utf-8', '/output.html': 'text/html; charset=utf-8', '/control.js': 'text/javascript; charset=utf-8',
+    '/output.js': 'text/javascript; charset=utf-8', '/youtube.js': 'text/javascript; charset=utf-8', '/style.css': 'text/css; charset=utf-8' };
+  server = http.createServer((request, response) => {
+    let route; try { route = new URL(request.url, 'http://localhost').pathname; } catch { response.writeHead(400); return response.end(); }
+    if (request.method !== 'GET' || !files[route]) { response.writeHead(404); return response.end(); }
+    response.writeHead(200, { 'Content-Type': files[route], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
+    fs.createReadStream(path.join(__dirname, route.slice(1))).pipe(response);
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  uiOrigin = `http://127.0.0.1:${server.address().port}`;
+}
+function controlOnly(event) { if (!trusted(event) || event.sender !== controller?.webContents) throw Error('不允許的控制來源。'); }
+function preferencesFor(ses, withWebview = false) {
+  return { session: ses, preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true,
+    nodeIntegration: false, webSecurity: true, webviewTag: withWebview, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' };
+}
+function secure(win, withWebview) {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  if (withWebview) win.webContents.on('will-attach-webview', (event, prefs, params) => {
+    try {
+      webURL(params.src);
+      if (params.partition !== 'persist:web-pages') throw Error('Unexpected website session');
+      delete prefs.preload; prefs.nodeIntegration = false; prefs.contextIsolation = true; prefs.sandbox = true; prefs.webSecurity = true;
+    } catch { event.preventDefault(); }
+  });
+}
+function createOutput() {
+  if (output && !output.isDestroyed()) return output;
+  const [width, height] = formats[state.quality];
+  output = new BrowserWindow({ title: 'Web YouTube 32x9 Output', width, height, useContentSize: true, show: false,
+    frame: false, backgroundColor: '#000000', webPreferences: preferencesFor(youtube, true) });
+  output.setAspectRatio(32 / 9); output.setMenu(null); secure(output, true);
+  output.on('close', event => { if (!exiting) { event.preventDefault(); output.hide(); } });
+  output.webContents.on('did-finish-load', publish);
+  output.loadURL(uiOrigin + '/output.html');
+  return output;
+}
+function showAccount(url = 'https://www.youtube.com/') {
+  if (account && !account.isDestroyed()) { account.show(); account.focus(); return; }
+  account = new BrowserWindow({ width: 1100, height: 780, title: 'YouTube 登入／帳號',
+    webPreferences: { session: youtube, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true } });
+  account.setMenu(null);
+  account.webContents.on('page-title-updated', event => event.preventDefault());
+  account.webContents.on('did-navigate', (_event, target) => {
+    if (account && !account.isDestroyed()) account.setTitle(`YouTube 登入／帳號 · ${new URL(target).hostname}`);
+  });
+  account.webContents.on('will-navigate', (event, target) => { if (!accountURL(target)) event.preventDefault(); });
+  account.webContents.on('will-redirect', (event, target) => { if (!accountURL(target)) event.preventDefault(); });
+  account.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (accountURL(target)) account.loadURL(target);
+    return { action: 'deny' };
+  });
+  account.on('closed', () => {
+    account = null; youtube.flushStorageData(); youtube.cookies.flushStore().catch(() => {});
+    state.accountStatus = '本機登入環境已保存；是否登入請從 YouTube 頁面的帳號圖示確認。'; publish();
+  });
+  account.loadURL(url);
+}
+function sendBytes(stream, bytes) {
+  return new Promise((resolve, reject) => {
+    if (stream.destroyed || !stream.writable) return reject(Error('OMT 接收程序已結束。'));
+    stream.write(bytes, error => error ? reject(error) : resolve());
+  });
+}
+async function startOMT() {
+  if (helper) return;
+  const [width, height] = formats[state.quality]; const win = createOutput(); win.setContentSize(width, height);
+  const native = path.join(process.resourcesPath, 'app.asar.unpacked', 'native');
+  const directory = fs.existsSync(path.join(native, 'OmtVideoSender.exe')) ? native : path.join(__dirname, 'native');
+  const child = spawn(path.join(directory, 'OmtVideoSender.exe'), [sourceName(state.sourceName), String(width), String(height), String(state.fps)],
+    { cwd: directory, windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+  helper = child;
+  child.stdin.on('error', () => {});
+  child.on('exit', () => {
+    if (helper !== child) return;
+    helper = null; state.omt = false; ++captureEpoch; clearTimeout(captureTimer);
+    state.status = 'OMT 已停止；若無法啟動，請確認完整解壓縮與防火牆設定。'; publish();
+  });
+  await new Promise((resolve, reject) => {
+    let text = ''; const timeout = setTimeout(() => reject(Error('等待 OMT 啟動逾時。')), 8000);
+    const fail = () => { clearTimeout(timeout); reject(Error('OMT 元件無法啟動，請使用完整 Windows 安裝包。')); };
+    child.once('error', fail); child.once('exit', fail);
+    child.stderr.on('data', bytes => {
+      text = (text + bytes.toString()).slice(-1024);
+      if (text.includes('READY')) { clearTimeout(timeout); child.removeListener('exit', fail); child.removeListener('error', fail); resolve(); }
+    });
+  });
+  if (helper !== child || child.exitCode !== null) throw Error('OMT 程序已結束，請確認完整元件後重新開始。');
+  state.omt = true; state.status = `OMT 來源：${state.sourceName}｜${width}×${height}`;
+  const epoch = ++captureEpoch; measuredFrames = 0; measuredAt = Date.now(); publish();
+  const capture = async () => {
+    const began = Date.now();
+    try {
+      if (epoch !== captureEpoch || helper !== child || win.isDestroyed()) return;
+      const image = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+      if (epoch !== captureEpoch || helper !== child) return;
+      if (!image.isEmpty()) {
+        const bytes = image.resize({ width, height, quality: 'good' }).toBitmap({ scaleFactor: 1 });
+        if (bytes.length !== width * height * 4) throw Error('畫面尺寸不符，請重新開始 OMT。');
+        const header = Buffer.alloc(8); header.writeInt32LE(width); header.writeInt32LE(height, 4);
+        await sendBytes(child.stdin, header); await sendBytes(child.stdin, bytes); measuredFrames++;
+        if (Date.now() - measuredAt >= 1000) { state.omtRate = Math.round(measuredFrames * 1000 / (Date.now() - measuredAt)); measuredFrames = 0; measuredAt = Date.now(); publish(); }
+      }
+    } catch (error) {
+      if (epoch === captureEpoch) { await stopOMT(); state.status = error.message || 'OMT 擷取已停止。'; publish(); } return;
+    }
+    if (epoch === captureEpoch) captureTimer = setTimeout(capture, Math.max(0, 1000 / state.fps - (Date.now() - began)));
+  };
+  captureTimer = setTimeout(capture, 0);
+}
+async function stopOMT() {
+  ++captureEpoch; clearTimeout(captureTimer); const child = helper; helper = null; state.omt = false; state.omtRate = 0;
+  if (child) {
+    child.stdin.end();
+    await new Promise(resolve => {
+      if (child.exitCode !== null) return resolve();
+      const timeout = setTimeout(() => { child.kill(); resolve(); }, 3000);
+      child.once('exit', () => { clearTimeout(timeout); resolve(); });
+    });
+  }
+  state.status = 'OMT 已停止，最後已送出黑畫面。'; publish();
+}
+function stopPlayback() {
+  state.mode = 'black'; state.websiteEnabled = false; state.videoPaused = true; state.musicPaused = true;
+  state.musicToken = ''; state.videoToken = ''; state.musicId = ''; state.videoId = ''; state.status = '播放已停止；OMT 開啟時維持黑畫面。'; publish();
+}
+async function logout() {
+  const choice = await dialog.showMessageBox(controller, { type: 'question', buttons: ['取消', '登出此工具'], defaultId: 0, cancelId: 0,
+    message: '停止播放並登出這個工具的 YouTube？', detail: '只清除此工具的 YouTube 登入資料，不影響 Chrome、Edge 或其他電腦。' });
+  if (choice.response !== 1) return;
+  const wasActive = Boolean(helper);
+  stopPlayback(); await stopOMT(); if (account && !account.isDestroyed()) account.close();
+  if (output && !output.isDestroyed()) { output.destroy(); output = null; }
+  await controller.loadURL(uiOrigin + '/control.html');
+  await youtube.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage'] });
+  await youtube.cookies.flushStore();
+  state.accountStatus = '已清除此工具的 YouTube 登入資料。';
+  // If OMT was active, rebuild its output view and restart capture with the same source name.
+  if (wasActive) await startOMT(); publish();
+}
+ipcMain.handle('player-state', event => { if (!trusted(event)) throw Error('不允許的來源。'); return { ...state, busy }; });
+ipcMain.handle('player-action', async (event, request) => {
+  try {
+    controlOnly(event); if (!request || typeof request.action !== 'string') throw Error('不允許的操作。');
+    const { action, value } = request;
+    if (busy && ['start-omt', 'stop-omt', 'format', 'logout'].includes(action)) throw Error('正在開始或停止，請稍候。');
+    switch (action) {
+      case 'web': state.websiteURL = webURL(value); state.websiteEnabled = true; state.mode = 'web'; createOutput(); break;
+      case 'video': state.videoId = videoID(value); state.videoURL = String(value).trim(); state.videoToken = token(); state.videoPaused = false; state.seek = 0; state.seekToken = ''; state.mode = 'video'; state.time = state.duration = 0; state.status = '載入左右影片，背景音樂淡出中…'; createOutput(); break;
+      case 'music': state.musicId = videoID(value); state.musicURL = String(value).trim(); state.musicToken = token(); state.musicPaused = false; break;
+      case 'pause-video': state.videoPaused = !state.videoPaused; break;
+      case 'stop-video': state.mode = state.websiteEnabled ? 'web' : 'black'; state.videoToken = ''; state.status = '影片已停止，背景音樂恢復。'; break;
+      case 'pause-music': state.musicPaused = !state.musicPaused; break;
+      case 'stop-music': state.musicPaused = true; state.musicToken = ''; state.musicId = ''; break;
+      case 'stop-all': stopPlayback(); break;
+      case 'video-volume': state.videoVolume = level(value); break;
+      case 'music-volume': state.musicVolume = level(value); break;
+      case 'fade': state.fadeMs = level(value, 5000); break;
+      case 'seek': state.seek = level(value, state.duration || 86400); state.seekToken = token(); break;
+      case 'format':
+        if (helper || !formats[value?.quality] || ![30, 60].includes(value?.fps)) throw Error('請先停止 OMT，再選擇畫質與幀率。');
+        state.quality = value.quality; state.fps = value.fps; state.sourceName = sourceName(value.name); break;
+      case 'show-output': createOutput().show(); output.focus(); break;
+      case 'hide-output': output?.hide(); break;
+      case 'login': showAccount(); break;
+      case 'logout': busy = true; publish(); try { await logout(); } finally { busy = false; } break;
+      case 'start-omt': busy = true; publish(); try { await startOMT(); } catch (error) { await stopOMT(); throw error; } finally { busy = false; } break;
+      case 'stop-omt': busy = true; publish(); try { await stopOMT(); } finally { busy = false; } break;
+      default: throw Error('不允許的操作。');
+    }
+    persist(); publish(); return { ok: true };
+  } catch (error) { publish(); return { ok: false, error: error.message || '操作未完成。' }; }
+});
+ipcMain.on('player-report', (event, data) => {
+  if (!trusted(event) || !data || typeof data.event !== 'string') return;
+  if (event.sender === controller?.webContents) {
+    if (data.event === 'music-status' && typeof data.message === 'string') { state.musicStatus = data.message.slice(0, 160); publish(); } return;
+  }
+  if (event.sender !== output?.webContents || data.token !== state.videoToken || state.mode !== 'video') return;
+  if (data.event === 'ended' || data.event === 'video-error') {
+    state.mode = state.websiteEnabled ? 'web' : 'black'; state.videoToken = '';
+    state.status = data.event === 'ended' ? '影片已結束，背景音樂恢復。' : 'YouTube 無法播放；請確認允許嵌入、網路或登入限制。背景音樂恢復。';
+  } else if (data.event === 'tick' && Number.isFinite(data.time) && Number.isFinite(data.duration)) {
+    state.time = level(data.time, 1e8); state.duration = level(data.duration, 1e8);
+  } else if (data.event === 'playing') state.status = '左右同步播放中（只播放一份聲音）';
+  publish();
+});
+app.whenReady().then(async () => {
+  app.setAppUserModelId('org.screentoomt.webplayer');
+  await serveUI();
+  youtube = session.fromPartition('persist:youtube-account'); websites = session.fromPartition('persist:web-pages');
+  for (const ses of [youtube, websites]) {
+    ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    ses.setPermissionCheckHandler(() => false);
+    ses.on('will-download', event => event.preventDefault());
+  }
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() === 'webview') {
+      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      contents.on('will-navigate', (event, url) => { try { webURL(url); } catch { event.preventDefault(); } });
+    }
+  });
+  controller = new BrowserWindow({ title: '網頁／YouTube → OMT', width: 1140, height: 850, minWidth: 820, minHeight: 650,
+    backgroundColor: '#101722', webPreferences: preferencesFor(youtube) });
+  controller.setMenu(null); secure(controller, false);
+  controller.webContents.on('did-finish-load', publish); controller.loadURL(uiOrigin + '/control.html');
+  controller.on('close', event => {
+    if (exiting) return;
+    event.preventDefault(); exiting = true; stopPlayback();
+    stopOMT().finally(async () => { youtube.flushStorageData(); await youtube.cookies.flushStore().catch(() => {}); server?.close(); app.quit(); });
+  });
+});
+app.on('window-all-closed', () => app.quit());
