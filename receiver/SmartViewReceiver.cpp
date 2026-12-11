@@ -53,7 +53,7 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
     std::atomic<unsigned> callbacks{0};
     unsigned completedFrames=0;
     double readMs=0,convertMs=0,sendMs=0;
-    bool settingsChanged=false;
+    bool settingsChanged=false,audioPlayback=false;
 
     void Configure(PWSTR commandLine) {
         int count=0; auto values=CommandLineToArgvW(commandLine,&count);
@@ -63,6 +63,10 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             for(int i=0;i+1<count;i+=2) options[values[i]]=values[i+1];
             pipeName=options.at(L"--pipe"); controlName=options.at(L"--control"); name=options.at(L"--name");
             width=std::stoi(options.at(L"--width")); height=std::stoi(options.at(L"--height")); fps=std::stoi(options.at(L"--fps"));
+            if(options.count(L"--audio")) {
+                if(options[L"--audio"]!=L"0" && options[L"--audio"]!=L"1") throw hresult_invalid_argument();
+                audioPlayback=options[L"--audio"]==L"1";
+            }
             if(!ValidPipe(pipeName,L"LOCAL\\WirelessScreenVideo-") || !ValidPipe(controlName,L"LOCAL\\WirelessScreenControl-") ||
                 name.empty() || name.size()>40 || !((width==960 && height==540)||(width==1280 && height==720)||(width==1920 && height==1080)) ||
                 !(fps==0 || fps==30 || fps==60)) throw hresult_invalid_argument();
@@ -182,7 +186,7 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             if(closing || token!=generation) { deferral.Complete(); co_return; }
             auto next=MediaPlayer();
             next.RealTimePlayback(true);
-            next.IsVideoFrameServerEnabled(true); next.IsMuted(true);
+            next.IsVideoFrameServerEnabled(true); next.IsMuted(!audioPlayback);
             next.VideoFrameAvailable([this,token](MediaPlayer const& source,auto const&) { OnFrame(source,token); });
             next.MediaFailed([this](auto const&,auto const&) { generation++; CloseVideo(); Report("ERROR:Miracast video decoding failed"); });
             {

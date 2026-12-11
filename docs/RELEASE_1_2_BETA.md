@@ -5,6 +5,7 @@ Screen to OMT 1.2.0 Beta 1 — 每路音訊
 - Android USB／網路直接傳送手機音訊，需 Android 11 以上。部分 App 或受保護內容可能禁止擷取。
 - Windows AirPlay 接入接收器解碼音訊。Windows 視窗／Smart View 的獨立程序音訊需要較新系統，一般使用者需 Windows 11；舊 Windows 10 會提示限制並保留畫面。
 - 停止來源前送出靜音及黑畫面，避免殘留。
+- 靜音／音量控制的是 OMT 輸出；視窗來源本身的播放聲音不受影響。Smart View 直接模式開啟音訊時會在接收元件本機播放。
 
 **FreeShow 相容性：**已確認本機 FreeShow 1.6.7 及上游 2026-12-12 的 OMT 接收只讀影像，尚不播放 OMT 音訊。工具能傳送聲音，不代表 FreeShow 已能播放；聲音需要支援 OMT 音訊的接收器。詳見儲存庫 `docs/AUDIO.md`。
 
