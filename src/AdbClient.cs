@@ -51,7 +51,7 @@ sealed class AdbClient {
         string response=await Run("connect "+endpoint,null,15000);
         if(response.IndexOf("connected to",StringComparison.OrdinalIgnoreCase)<0) throw new IOException("連線未成功。請確認同一網路、手機無線偵錯已開啟，並使用連線連接埠。");
     }
-    async Task<string> Run(string arguments,string input,int timeout) {
+    internal async Task<string> Run(string arguments,string input,int timeout) {
         if(!File.Exists(executable)) throw new FileNotFoundException("缺少 scrcpy／ADB 元件，請放入 vendor/scrcpy。",executable);
         using(var process=new Process { StartInfo=new ProcessStartInfo(executable,arguments) {
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(executable),

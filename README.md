@@ -1,6 +1,6 @@
 # Screen to OMT
 
-**螢幕輸入轉 OMT**：將手機螢幕及程式視窗轉成可供 FreeShow 等 OMT 接收端使用的獨立影像來源。
+**螢幕輸入轉 OMT**：將手機螢幕及程式視窗轉成可供 FreeShow 等 OMT 接收端使用的獨立影像／音訊來源。
 
 Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測試版](docs/MACOS.md)先提供 Android USB／網路與 OMT 輸出，支援 Apple 晶片及 Intel（macOS 13 以上）。兩個平台使用不同安裝包。
 
@@ -13,6 +13,7 @@ Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測�
 - Android 另提供 [Samsung Smart View 直接接收測試版](docs/SMART_VIEW.md)，使用桌面 Miracast 元件，不需要手機 App、開發人員模式或應用程式註冊。
 - 各路獨立發布 OMT 來源，預設名稱為 `Screen Input 1` 等。
 - 540p、720p、1080p；30 fps、60 fps 或最大模式。
+- 各路可選傳送聲音，並即時獨立靜音及調整 0–100% 音量；預設關閉，需自行勾選。
 - 小預覽與放大預覽，預覽畫質可即時切換。
 - 預覽以約 60Hz 排程，背景轉換只保留最新畫面；實際更新率依來源與電腦效能而定。
 - 偵測到來源斷線時送出黑畫面，停止來源前也會先送出黑畫面。
@@ -33,7 +34,7 @@ Windows 10／11 x64，使用 Windows 內建 .NET Framework C# 編譯器。
 
 ## 限制
 
-- 目前僅傳送影像，不包含音訊。
+- 音訊支援及 FreeShow 相容性見 [聲音設定](docs/AUDIO.md)。本機 FreeShow 1.6.7 及目前上游的 OMT 接收只讀影像，不會播放本工具送出的 OMT 聲音。
 - Windows 內建無線顯示器一次接收一台裝置；其他路可以擷取不同程式視窗。
 - 來源視窗可以被其他視窗遮住，但請勿最小化。
 - 最大模式不保證 120 fps。Windows 擷取會處理系統提供的每張畫面；Apple 的最高幀率請求仍由來源裝置決定是否採用。
@@ -47,6 +48,7 @@ Windows 10／11 x64，使用 Windows 內建 .NET Framework C# 編譯器。
 
 ```powershell
 .\tests\run-tests.ps1
+.\tests\run-audio-checks.ps1
 ```
 
 測試涵蓋三種解析度、來源斷線黑畫面、重連、停止前黑畫面、靜止畫面、其他輸入不受影響，以及模擬 120 fps 的最大模式。

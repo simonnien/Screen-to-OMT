@@ -49,6 +49,16 @@ sealed class OmtOutput : IDisposable {
         int end=Array.IndexOf(address,(byte)0); Address=Encoding.UTF8.GetString(address,0,end<0?address.Length:end);
     }
     public IntPtr OpenReceiver() { return ReceiveUtf8(Encoding.UTF8.GetBytes(Address+"\0"),2,0,0); }
+    public IntPtr OpenAudioReceiver() { return ReceiveUtf8(Encoding.UTF8.GetBytes(Address+"\0"),4,0,0); }
+    public void SendAudio(float[] samples,int rate=48000,int channels=2) {
+        if(rate<8000 || channels<1 || channels>32 || samples.Length==0 || samples.Length%channels!=0) throw new ArgumentException("Invalid audio format");
+        var pin=GCHandle.Alloc(samples,GCHandleType.Pinned);
+        try {
+            var frame=new Frame { Type=4,Timestamp=(long)(Video.Clock.Elapsed.TotalSeconds*10000000),Codec=0x31415046,
+                SampleRate=rate,Channels=channels,SamplesPerChannel=samples.Length/channels,Data=pin.AddrOfPinnedObject(),DataLength=samples.Length*4 };
+            Native.omt_send(Handle,ref frame);
+        } finally { pin.Free(); }
+    }
     public void Send(byte[] bytes,int width,int height=Video.Height,int fps=Video.Fps) {
         var pin=GCHandle.Alloc(bytes,GCHandleType.Pinned);
         try { var frame=Video.Frame(bytes,pin.AddrOfPinnedObject(),width); frame.Height=height; frame.FrameRateN=fps; frame.AspectRatio=(float)width/height; Native.omt_send(Handle,ref frame); }
@@ -75,6 +85,42 @@ sealed class InputChannel {
     public SmartViewSession SmartView;
     public string ScrcpySerial;
     public ScrcpySession Scrcpy;
+    public bool AudioEnabled;
+    public volatile string AudioStatus="聲音已關閉";
+    int volume=100;
+    bool muted;
+    double lastAudio=-100;
+    PipeAudio pipeAudio;
+    AndroidAudio androidAudio;
+    readonly float[] silence=new float[9600];
+    public void SetAudio(int level,bool mute) {
+        if(level<0 || level>100) throw new ArgumentOutOfRangeException("level");
+        lock(outputLock) { volume=level; muted=mute; }
+    }
+    public void AcceptAudio(byte[] pcm,int count) {
+        lock(outputLock) {
+            if(!Running || !AudioEnabled || Output==null) return;
+            Output.SendAudio(AudioPcm.Planar(pcm,count,volume,muted)); lastAudio=Video.Clock.Elapsed.TotalSeconds;
+        }
+    }
+    public async Task StartAudio(IntPtr job) {
+        if(!AudioEnabled) return;
+        try {
+            AudioStatus="等待來源聲音";
+            if(ScrcpySerial!=null) {
+                androidAudio=new AndroidAudio(root,ScrcpySerial,AcceptAudio,s=>AudioStatus=s);
+                await androidAudio.Start(job);
+            } else if(CaptureHwnd!=IntPtr.Zero || UseSmartView) {
+                pipeAudio=new PipeAudio(AcceptAudio,s=>AudioStatus=s); pipeAudio.Start();
+                uint pid=SmartView!=null?SmartView.ProcessId:0;
+                if(pid==0) Native.GetWindowThreadProcessId(CaptureHwnd,out pid);
+                if(pid==0) throw new IOException("找不到音訊來源程序。");
+                await Task.Run(()=>pipeAudio.CaptureProcess(pid));
+            }
+        } catch(Exception ex) {
+            AudioStatus=ex.Message;
+        }
+    }
     NamedPipeServerStream pipe;
     Task reader,blackPump;
     readonly object outputLock=new object();
@@ -107,6 +153,7 @@ sealed class InputChannel {
                 lock(outputLock) {
                     bool disconnected; lock(FrameLock) disconnected=LastFrameTime<0;
                     if(Running && disconnected && Output!=null) Output.Send(black,Width,Height,OutputFps);
+                    if(Running && AudioEnabled && Output!=null && Video.Clock.Elapsed.TotalSeconds-lastAudio>.15) Output.SendAudio(silence);
                 }
                 await Task.Delay(100);
             }
@@ -122,7 +169,8 @@ sealed class InputChannel {
         string identity;
         if(File.Exists(identityFile)) identity=File.ReadAllText(identityFile).Trim();
         else { var random=Guid.NewGuid().ToByteArray(); identity="02:"+BitConverter.ToString(random,0,5).Replace('-',':'); File.WriteAllText(identityFile,identity); }
-        var config="n \""+Name+"\"\nnh\nm "+identity+"\np "+(7800+Index*10)+"\ns "+Width+"x"+Height+"@"+RequestedFps+"\nfps "+RequestedFps+"\nvs \""+Sink()+"\"\nas fakesink\nvsync no\n";
+        if(AudioEnabled) { pipeAudio=new PipeAudio(AcceptAudio,s=>AudioStatus=s); pipeAudio.Start(); AudioStatus="等待 AirPlay 聲音"; }
+        var config="n \""+Name+"\"\nnh\nm "+identity+"\np "+(7800+Index*10)+"\ns "+Width+"x"+Height+"@"+RequestedFps+"\nfps "+RequestedFps+"\nvs \""+Sink()+"\"\nas \""+(pipeAudio==null?"fakesink":pipeAudio.Sink)+"\"\nvsync no\n";
         if(password.Length>0) config+="pw \""+password+"\"\n";
         File.WriteAllText(ConfigPath,config,new UTF8Encoding(false));
         var info=new ProcessStartInfo(Path.Combine(root,"vendor","uxplay","uxplay-windows.exe")) {
@@ -218,6 +266,8 @@ sealed class InputChannel {
     }
     public async Task Stop() {
         Running=false;
+        if(androidAudio!=null) { await androidAudio.Stop(); androidAudio=null; }
+        if(pipeAudio!=null) { await pipeAudio.Stop(); pipeAudio=null; }
         if(Receiver!=null) {
             try { if(!Receiver.HasExited) Receiver.Kill(); await Task.Run(()=>Receiver.WaitForExit(5000)); }
             catch(InvalidOperationException) {} finally { Receiver.Dispose(); Receiver=null; }
@@ -230,7 +280,11 @@ sealed class InputChannel {
         if(Output!=null) {
             // Give connected receivers time to consume a final black frame
             // before removing the sender. Never clear a merely static image.
-            for(int i=0;i<6;i++) { MarkDisconnected(); await Task.Delay(40); }
+            for(int i=0;i<6;i++) {
+                MarkDisconnected();
+                lock(outputLock) if(AudioEnabled) Output.SendAudio(silence);
+                await Task.Delay(40);
+            }
             lock(outputLock) { Output.Dispose(); Output=null; }
         }
         // The native engine requires a readable password while active. Remove

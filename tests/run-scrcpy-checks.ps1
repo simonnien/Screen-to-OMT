@@ -1,4 +1,4 @@
-param([switch]$WithCapture)
+﻿param([switch]$WithCapture)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -14,7 +14,7 @@ if($WithCapture) {
     & $compiler /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:"$fake" "$PSScriptRoot\FakeScrcpy.cs"
     if($LASTEXITCODE -ne 0) { throw 'Capture fixture build failed' }
     $lifecycle=Join-Path $PSScriptRoot 'bin\ScrcpyLifecycleChecks.exe'
-    & $compiler /nologo /target:exe /platform:x64 /main:ScrcpyLifecycleChecks /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:"$lifecycle" $sources "$root\src\VideoInput.cs" "$root\src\SmartViewSession.cs" "$PSScriptRoot\ScrcpyLifecycleChecks.cs"
+    & $compiler /nologo /target:exe /platform:x64 /main:ScrcpyLifecycleChecks /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:"$lifecycle" $sources "$root\src\AudioInput.cs" "$root\src\VideoInput.cs" "$root\src\SmartViewSession.cs" "$PSScriptRoot\ScrcpyLifecycleChecks.cs"
     if($LASTEXITCODE -ne 0) { throw 'Capture lifecycle checks build failed' }
     & $lifecycle $root
     if($LASTEXITCODE -ne 0) { throw 'Capture lifecycle checks failed' }

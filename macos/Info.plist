@@ -6,8 +6,8 @@
 <key>CFBundleIdentifier</key><string>org.screentoomt.app</string>
 <key>CFBundleExecutable</key><string>ScreenToOMT</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.1.0</string>
-<key>CFBundleVersion</key><string>110</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
+<key>CFBundleVersion</key><string>120</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>擷取您選取的 Android 手機視窗，提供預覽並傳送到 OMT。</string>

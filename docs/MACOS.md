@@ -1,6 +1,6 @@
 # Screen to OMT — Mac 測試版
 
-支援目標為 macOS 13 以上，Apple 晶片及 Intel 使用同一個 Universal App。這版先提供 Android USB、Android 網路配對／連線、1–4 路獨立 OMT 影像輸出及預覽；尚未提供 Mac AirPlay 或 Smart View 直接接收，也不傳送音訊。
+支援目標為 macOS 13 以上，Apple 晶片及 Intel 使用同一個 Universal App。這版先提供 Android USB、Android 網路配對／連線、1–4 路獨立 OMT 影像輸出及預覽；尚未提供 Mac AirPlay 或 Smart View 直接接收，Android USB／網路現在可傳送音訊，並各路獨立靜音及調整音量，詳見 [聲音設定](AUDIO.md)。
 
 ## 安裝
 
@@ -38,4 +38,4 @@
 
 在有 Xcode Command Line Tools 的 Mac 執行 `bash macos/build.sh`。腳本下載固定版本元件、檢查 SHA-256、分別編譯 arm64／x86_64 後合併、驗證雙架構及程式簽章，再執行 `--self-test`，輸出位於 dist。
 
-GitHub Actions 分別在 Apple 晶片與 Intel Mac 執行此建置，檢查兩邊的 ADB／scrcpy 可啟動，並以原生 OMT 發送／接收測試驗證 BGRA 彩色影像及黑畫面。這些自動測試不代表已驗證實體 Android 配對、螢幕錄製授權視窗、實際預覽或 FreeShow 端到端延遲；這些仍需 Mac 實機測試。
+GitHub Actions 分別在 Apple 晶片與 Intel Mac 執行此建置，檢查兩邊的 ADB／scrcpy 可啟動，並以原生 OMT 發送／接收測試驗證 BGRA 彩色影像、黑畫面、立體聲音訊、音量及靜音。這些自動測試不代表已驗證實體 Android 配對、螢幕錄製授權視窗、實際預覽或 FreeShow 端到端延遲；這些仍需 Mac 實機測試。

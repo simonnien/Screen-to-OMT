@@ -15,6 +15,7 @@ sealed class SmartViewSession {
     readonly string helperPath;
     readonly string performancePath;
     Process process;
+    public uint ProcessId { get { return process==null?0:(uint)process.Id; } }
     Task reader;
     StreamWriter writer;
     volatile bool stopping;
@@ -76,7 +77,8 @@ sealed class SmartViewSession {
         });
         var info=new ProcessStartInfo(helperPath) {
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(helperPath),
-            Arguments="--pipe "+input.PipeName+" --control "+controlName+" --name \""+input.Name+"\" --width "+input.Width+" --height "+input.Height+" --fps "+input.Fps
+            Arguments="--pipe "+input.PipeName+" --control "+controlName+" --name \""+input.Name+"\" --width "+input.Width+" --height "+input.Height+" --fps "+input.Fps+
+                " --audio "+(input.AudioEnabled && Environment.OSVersion.Version.Build>=20348?"1":"0")
         };
         process=Process.Start(info);
         if(!Native.AssignProcessToJobObject(job,process.Handle)) {

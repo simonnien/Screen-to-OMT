@@ -11,6 +11,10 @@ final class InputModel: ObservableObject, Identifiable {
     @Published var network: Bool { didSet{serial=""; devices=[]; save()} }
     @Published var quality: Int { didSet{save()} }
     @Published var fps: Int { didSet{save()} }
+    @Published var audioEnabled: Bool { didSet{save()} }
+    @Published var muted: Bool { didSet{updateAudio();save()} }
+    @Published var volume: Double { didSet{updateAudio();save()} }
+    @Published var audioStatus="聲音已關閉"
     @Published var serial=""
     @Published var devices=[AndroidDevice]()
     @Published var status="更新清單並選取手機。"
@@ -24,6 +28,7 @@ final class InputModel: ObservableObject, Identifiable {
     private var refreshGeneration=UUID()
     private var process: Process?
     private var capture: WindowCapture?
+    private var audio: AndroidAudioSession?
 
     init(index: Int) {
         id=index; let defaults=UserDefaults.standard,prefix="input.\(index)."
@@ -33,12 +38,17 @@ final class InputModel: ObservableObject, Identifiable {
         quality=(0...2).contains(storedQuality) ? storedQuality : 1
         let storedFPS=defaults.object(forKey:prefix+"fps") as? Int ?? 60
         fps=[0,30,60].contains(storedFPS) ? storedFPS : 60
+        audioEnabled=defaults.bool(forKey:prefix+"audioEnabled"); muted=defaults.bool(forKey:prefix+"muted")
+        let storedVolume=defaults.object(forKey:prefix+"volume") as? Double ?? 100
+        volume=storedVolume.isFinite ? max(0,min(100,storedVolume)) : 100
     }
     private func save() {
         let prefix="input.\(id).",defaults=UserDefaults.standard
         defaults.set(name,forKey:prefix+"name"); defaults.set(network,forKey:prefix+"network")
         defaults.set(quality,forKey:prefix+"quality"); defaults.set(fps,forKey:prefix+"fps")
+        defaults.set(audioEnabled,forKey:prefix+"audioEnabled"); defaults.set(muted,forKey:prefix+"muted"); defaults.set(volume,forKey:prefix+"volume")
     }
+    private func updateAudio() { capture?.setAudio(enabled:audioEnabled,muted:muted,volume:Int(volume)) }
     func refresh() async {
         let token=UUID(); refreshGeneration=token; isRefreshing=true
         defer{if refreshGeneration==token { isRefreshing=false }}
@@ -88,6 +98,19 @@ final class InputModel: ObservableObject, Identifiable {
             }}
             try await receiver.start(window:window,name:sourceName)
             guard generation==token else { return false }
+            updateAudio()
+            if audioEnabled {
+                audioStatus="音訊連線中…"
+                let session=AndroidAudioSession(serial:serial); audio=session
+                do {
+                    try await session.start(deliver:{ [weak self] pcm in
+                        receiver.receiveAudio(pcm)
+                        Task { @MainActor in guard let self=self,self.generation==token else { return }; if self.audioStatus != "音訊傳送中" { self.audioStatus="音訊傳送中" } }
+                    },ended:{ [weak self] in Task { @MainActor in guard let self=self,self.generation==token else { return }; self.audioStatus="音訊已中斷，請重新開始此路。" } })
+                    if generation != token { await session.stop() }
+                } catch { await session.stop(); if generation==token { audioStatus=error.localizedDescription } }
+            } else { audioStatus="聲音已關閉" }
+            guard generation==token else { await audio?.stop(); audio=nil; return false }
             isRunning=true; isBusy=false; status="已開始，OMT 來源：\(sourceName)"
             child.terminationHandler={ [weak self] _ in Task { @MainActor in
                 guard let self=self,self.generation==token else { return }
@@ -104,6 +127,7 @@ final class InputModel: ObservableObject, Identifiable {
         if isStopping { return }; isStopping=true
         defer{isStopping=false}
         generation=nil; isBusy=true; isRunning=false; preview=nil
+        let sound=audio; audio=nil; await sound?.stop(); audioStatus="聲音已停止"
         let receiver=capture,child=process; capture=nil; process=nil; child?.terminationHandler=nil
         await receiver?.stop()
         if let child=child,child.isRunning {

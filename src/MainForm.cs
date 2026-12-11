@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -12,7 +12,7 @@ using System.Windows.Forms;
 using System.Xml;
 
 sealed class InputRow {
-    public readonly GroupBox Panel=new GroupBox {Width=1010,Height=270,Margin=new Padding(0,0,0,8)};
+    public readonly GroupBox Panel=new GroupBox {Width=1010,Height=320,Margin=new Padding(0,0,0,8)};
     public readonly TextBox Name=new TextBox {Left=75,Top=25,Width=260,MaxLength=40};
     public readonly ComboBox Type=new ComboBox {Left=400,Top=23,Width=220,DropDownStyle=ComboBoxStyle.DropDownList};
     public readonly ComboBox Method=new ComboBox {Left=75,Top=65,Width=215,DropDownStyle=ComboBoxStyle.DropDownList};
@@ -23,15 +23,20 @@ sealed class InputRow {
     public readonly Button Refresh=new Button {Left=540,Top=103,Width=90,Height=30,Text="更新清單"};
     public readonly Button Network=new Button {Left=305,Top=65,Width=115,Height=30,Text="網路配對"};
     public int SourceRequest;
-    public readonly Button Start=new Button {Left=20,Top=220,Width=100,Height=32,Text="開始"};
-    public readonly Button Stop=new Button {Left=130,Top=220,Width=100,Height=32,Text="停止",Enabled=false};
-    public readonly Button Inspect=new Button {Left=240,Top=220,Width=110,Height=32,Text="放大預覽"};
-    public readonly Label Status=new Label {Left=365,Top=222,Width=275,Height=43,Text="尚未開始"};
+    public readonly Button Start=new Button {Left=20,Top=270,Width=100,Height=32,Text="開始"};
+    public readonly Button Stop=new Button {Left=130,Top=270,Width=100,Height=32,Text="停止",Enabled=false};
+    public readonly Button Inspect=new Button {Left=240,Top=270,Width=110,Height=32,Text="放大預覽"};
+    public readonly Label Status=new Label {Left=365,Top=272,Width=275,Height=43,Text="尚未開始"};
     public readonly PictureBox Preview=new PictureBox {Left=670,Top=26,Width=320,Height=180,BackColor=Color.Black,SizeMode=PictureBoxSizeMode.Zoom};
     public readonly Label WindowLabel=new Label {Left=20,Top=109,Width=55,Text="視窗"};
     public readonly ComboBox Quality=new ComboBox {Left=70,Top=163,Width=140,DropDownStyle=ComboBoxStyle.DropDownList};
     public readonly ComboBox Rate=new ComboBox {Left=265,Top=163,Width=125,DropDownStyle=ComboBoxStyle.DropDownList};
     public readonly ComboBox PreviewQuality=new ComboBox {Left=455,Top=163,Width=175,DropDownStyle=ComboBoxStyle.DropDownList};
+    public readonly CheckBox AudioEnabled=new CheckBox {Left=20,Top=208,Width=110,Text="傳送聲音"};
+    public readonly CheckBox Muted=new CheckBox {Left=140,Top=208,Width=75,Text="靜音"};
+    public readonly TrackBar Volume=new TrackBar {Left=270,Top=200,Width=235,Minimum=0,Maximum=100,Value=100,TickFrequency=25,SmallChange=5,LargeChange=10,AccessibleName="此裝置的 OMT 音量"};
+    public readonly Label VolumeLabel=new Label {Left=515,Top=210,Width=100,Text="100%"};
+    public readonly Label AudioStatus=new Label {Left=670,Top=212,Width=320,Height=75,Text="聲音已關閉"};
     public Form Viewer;
     public PictureBox LargePreview;
     public bool Busy;
@@ -46,6 +51,7 @@ sealed class InputRow {
         PreviewQuality.Items.AddRange(new object[]{"省資源（320×180）","自動（放大用原畫質）","原畫質"}); PreviewQuality.SelectedIndex=1;
         Panel.Controls.AddRange(new Control[]{new Label{Left=20,Top=167,Width=50,Text="輸出"},Quality,
             new Label{Left=220,Top=167,Width=45,Text="幀率"},Rate,new Label{Left=400,Top=167,Width=50,Text="預覽"},PreviewQuality});
+        Panel.Controls.AddRange(new Control[]{AudioEnabled,Muted,new Label{Left=220,Top=210,Width=50,Text="音量"},Volume,VolumeLabel,AudioStatus});
         Panel.Text="輸入 "+(index+1); Name.Text="Screen Input "+(index+1);
         Type.Items.AddRange(new object[]{"Apple（AirPlay）","Android","Windows"}); Type.SelectedIndex=0;
         Method.Items.AddRange(new object[]{"無線顯示器視窗","其他程式視窗擷取","Smart View 直接接收","scrcpy USB","scrcpy 網路"}); Method.SelectedIndex=0;
@@ -124,7 +130,7 @@ sealed class ScreenToOmt : Form {
         var open=new Button {Text="開啟無線顯示器",Width=165,Height=32};
         var pin=new Button {Text="投影 PIN 設定",Width=145,Height=32};
         header.Controls.Add(open); header.Controls.Add(pin);
-        header.Controls.Add(new Label {Width=1000,Height=32,Text="FreeShow：OMT 選各路名稱。輸出畫質／幀率於停止該路後調整；預覽畫質可即時調整。"});
+        header.Controls.Add(new Label {Width=1000,Height=32,Text="FreeShow 的 OMT 目前只收影像；聲音需使用支援 OMT 音訊的接收器。靜音／音量可即時調整。"});
         Controls.Add(list); Controls.Add(header); Controls.Add(status);
         for(int i=0;i<rows.Length;i++) {
             int index=i; var row=rows[i]=new InputRow(i); list.Controls.Add(row.Panel);
@@ -138,6 +144,9 @@ sealed class ScreenToOmt : Form {
             row.Quality.SelectedIndexChanged+=delegate { SavePreferences(); };
             row.Rate.SelectedIndexChanged+=delegate { SavePreferences(); };
             row.PreviewQuality.SelectedIndexChanged+=delegate { SavePreferences(); };
+            row.AudioEnabled.CheckedChanged+=delegate { UpdateRows(); SavePreferences(); };
+            row.Muted.CheckedChanged+=delegate { if(inputs[index]!=null) inputs[index].SetAudio(row.Volume.Value,row.Muted.Checked); SavePreferences(); };
+            row.Volume.ValueChanged+=delegate { row.VolumeLabel.Text=row.Volume.Value+"%"; if(inputs[index]!=null) inputs[index].SetAudio(row.Volume.Value,row.Muted.Checked); SavePreferences(); };
             row.Refresh.Click+=delegate { RefreshWindows(index); };
             row.Network.Click+=delegate { using(var dialog=new AndroidNetworkDialog(root)) { dialog.ShowDialog(this); } RefreshWindows(index); };
             row.Start.Click+=async delegate { await StartOne(index,true); };
@@ -175,6 +184,7 @@ sealed class ScreenToOmt : Form {
             var row=rows[i]; if(row==null) continue;
             row.Panel.Visible=i<count;
             bool apple=row.Type.SelectedIndex==0, editable=inputs[i]==null && !AnyBusy() && !allBusy;
+            row.AudioEnabled.Enabled=editable; row.Muted.Enabled=row.Volume.Enabled=row.AudioEnabled.Checked;
             row.Name.Enabled=row.Type.Enabled=row.Quality.Enabled=row.Rate.Enabled=editable;
             row.UsePassword.Visible=row.Password.Visible=apple;
             row.Method.Visible=row.Window.Visible=row.Refresh.Visible=row.WindowLabel.Visible=!apple;
@@ -269,6 +279,7 @@ sealed class ScreenToOmt : Form {
             if(engines && apple && receiverSettings==null) receiverSettings=new ReceiverArgumentsLease(root);
             int[] widths={960,1280,1920},heights={540,720,1080};
             channel=new InputChannel(root,index,secret,name,widths[row.Quality.SelectedIndex],heights[row.Quality.SelectedIndex],row.Rate.SelectedIndex==0?30:row.Rate.SelectedIndex==1?60:0,direct);
+            channel.AudioEnabled=row.AudioEnabled.Checked; channel.SetAudio(row.Volume.Value,row.Muted.Checked);
             if(scrcpy) {
                 channel.ScrcpySerial=device.Serial;
                 channel.Scrcpy=new ScrcpySession(root,device.Serial,channel.Width,channel.Height,channel.Fps);
@@ -276,6 +287,7 @@ sealed class ScreenToOmt : Form {
                 channel.CaptureHwnd=await channel.Scrcpy.Start(job);
             } else if(!apple && !direct) channel.CaptureHwnd=selected.Handle;
             channel.Start(engines,job);
+            if(engines) await channel.StartAudio(job);
             inputs[index]=channel;
             previous[index]=0; row.Status.Text="已開始，等待畫面"; SavePreferences();
         } catch(Exception ex) { failure=ex; }
@@ -292,7 +304,7 @@ sealed class ScreenToOmt : Form {
         var row=rows[index]; if(row.Busy) return;
         row.Busy=true; UpdateRows(); InputChannel channel;
         channel=inputs[index]; inputs[index]=null;
-        try { if(channel!=null) await channel.Stop(); row.SetImage(null); row.Status.Text="已停止"; }
+        try { if(channel!=null) await channel.Stop(); row.SetImage(null); row.Status.Text="已停止"; row.AudioStatus.Text="聲音已停止"; }
         catch(Exception ex) { row.Status.Text="停止時發生錯誤："+ex.Message; }
         try { await ReleaseUnusedSession(); }
         catch(Exception ex) { row.Status.Text="清理失敗："+ex.Message; }
@@ -344,6 +356,7 @@ sealed class ScreenToOmt : Form {
         if(measure) fpsClock.Restart();
         for(int i=0;i<4;i++) {
             var input=inputs[i]; if(input==null || rows[i].Busy) continue;
+            rows[i].AudioStatus.Text=input.AudioEnabled?(rows[i].Muted.Checked?"靜音｜":"音量 "+rows[i].Volume.Value+"%｜")+input.AudioStatus:"聲音已關閉";
             bool exited=false;
             try { exited=(input.Receiver!=null && input.Receiver.HasExited) || (input.Scrcpy!=null && input.Scrcpy.HasExited); } catch(InvalidOperationException) { exited=true; }
             if(exited || input.Error!=null) {
@@ -389,6 +402,9 @@ sealed class ScreenToOmt : Form {
                 row.Type.SelectedIndex=type=="Windows"?2:(type=="Android" || type=="Samsung")?1:0;
                 string capture=item.GetAttribute("capture");
                 row.Method.SelectedIndex=capture=="scrcpy-usb"?3:capture=="scrcpy-network"?4:capture=="smartview"?2:capture=="program"?1:0;
+                row.AudioEnabled.Checked=item.GetAttribute("audioEnabled")=="true";
+                row.Muted.Checked=item.GetAttribute("muted")=="true";
+                int level; if(int.TryParse(item.GetAttribute("volume"),out level) && level>=0 && level<=100) row.Volume.Value=level;
                 row.UsePassword.Checked=item.GetAttribute("passwordEnabled")=="true";
                 int value;
                 if(int.TryParse(item.GetAttribute("quality"),out value) && value>=0 && value<=2) row.Quality.SelectedIndex=value;
@@ -410,6 +426,7 @@ sealed class ScreenToOmt : Form {
                 item.SetAttribute("quality",row.Quality.SelectedIndex.ToString());
                 item.SetAttribute("fps",row.Rate.SelectedIndex==0?"30":row.Rate.SelectedIndex==1?"60":"auto");
                 item.SetAttribute("previewQuality",row.PreviewQuality.SelectedIndex.ToString());
+                item.SetAttribute("audioEnabled",row.AudioEnabled.Checked?"true":"false"); item.SetAttribute("muted",row.Muted.Checked?"true":"false"); item.SetAttribute("volume",row.Volume.Value.ToString());
                 item.SetAttribute("passwordEnabled",row.UsePassword.Checked?"true":"false"); settings.AppendChild(item);
             }
             using(var writer=XmlWriter.Create(PreferencesPath+".tmp",new XmlWriterSettings{Encoding=new UTF8Encoding(false),Indent=true})) doc.Save(writer);
