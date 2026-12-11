@@ -6,4 +6,7 @@ contextBridge.exposeInMainWorld('playerApp', Object.freeze({
   onState: callback => { const listener = (_, state) => callback(state); ipcRenderer.on('player-state', listener); return () => ipcRenderer.removeListener('player-state', listener); },
   onPreview: callback => { const listener = (_, image) => callback(image); ipcRenderer.on('player-preview', listener); return () => ipcRenderer.removeListener('player-preview', listener); },
   report: value => ipcRenderer.send('player-report', value),
+  previewInput: value => ipcRenderer.send('preview-input', value),
+  releaseWebsite: id => ipcRenderer.invoke('release-website', id),
+  releaseMusicWeb: () => ipcRenderer.invoke('release-music-web'),
 }));

@@ -2,6 +2,15 @@
 const byId = id => document.getElementById(id);
 let state, initialized = false, activeMusic = null, requestedMusic = '', lastMusicControls = '', rampFrame = 0;
 const slots = [null, null];
+let musicLoadQueue = Promise.resolve();
+const musicTrace = [];
+function traceMusic(slot, event, player) {
+  let snapshot = '';
+  try { snapshot = ` state=${player.getPlayerState()} time=${Number(player.getCurrentTime()).toFixed(1)} duration=${Number(player.getDuration()).toFixed(1)} muted=${player.isMuted()} volume=${player.getVolume()}`; } catch {}
+  musicTrace.push(`${new Date().toLocaleTimeString()} ${slot?.id || ''} ${String(event).replace(/https?:\/\/\S+/g, '[網址]').slice(0, 200)}${snapshot}`);
+  if (musicTrace.length > 30) musicTrace.shift();
+  byId('music-diagnostics').value = musicTrace.join('\n');
+}
 const libraryVersions = { music: '', video: '' };
 function chooseMedia(kind) {
   const selected = state[kind + 'Library'].find(item => item.id === byId(kind + '-list').value);
@@ -34,38 +43,58 @@ async function action(name, value) {
 function musicStatus(message) { window.playerApp.report({ event: 'music-status', message }); }
 function musicSettled(slot) { window.playerApp.report({ event: 'music-settled', token: slot.token }); }
 function destroySlot(index) {
-  const slot = slots[index]; if (!slot) return;
-  clearTimeout(slot.timeout); clearTimeout(slot.loopTimer); clearTimeout(slot.startTimer); try { slot.player?.mute(); slot.player?.pauseVideo(); slot.player?.destroy(); } catch {}
+  const slot = slots[index]; if (!slot) return Promise.resolve();
+  let closing;
+  clearTimeout(slot.timeout); clearTimeout(slot.loopTimer); clearTimeout(slot.startTimer); try { slot.player?.mute(); slot.player?.pauseVideo(); closing = slot.player?.destroy(); } catch {}
   slot.container.remove(); slots[index] = null;
+  return Promise.resolve(closing).catch(error => { traceMusic(slot, '關閉播放器失敗：' + error.message); throw error; });
 }
 function failMusic(slot, message) {
   if (slots[slot.index] !== slot) return;
+  traceMusic(slot, message, slot.player);
   clearTimeout(slot.timeout); clearTimeout(slot.loopTimer); clearTimeout(slot.startTimer); musicSettled(slot);
   if (activeMusic === slot) { clearTimeout(rampFrame); activeMusic = null; slot.level = 0; try { slot.player?.mute(); } catch {} }
   lastMusicControls = ''; musicControls();
   // Keep the iframe and its actual error visible; a manual Play can recover autoplay restrictions.
   musicStatus(message + (activeMusic ? '目前音樂繼續播放。' : '播放器保留在下方，可按播放重試；或重新選播。'));
 }
-async function loadMusic() {
+function loadMusic() {
   if (requestedMusic === state.musicToken) return;
   requestedMusic = state.musicToken;
-  if (!requestedMusic || !state.musicId) { clearTimeout(rampFrame); activeMusic = null; destroySlot(0); destroySlot(1); musicStatus('背景音樂已停止'); return; }
-  const index = activeMusic?.index === 0 ? 1 : 0; destroySlot(index);
-  const container = document.createElement('div'); container.className = 'deck';
+  const request = { token: requestedMusic, id: state.musicId, engine: state.musicEngine };
+  musicLoadQueue = musicLoadQueue.catch(() => {}).then(() => loadMusicRequest(request)).catch(error => musicStatus('切換已取消：' + error.message));
+}
+async function loadMusicRequest(request) {
+  if (request.token !== requestedMusic) return;
+  if (!request.token || !request.id) { clearTimeout(rampFrame); activeMusic = null; await Promise.all([destroySlot(0), destroySlot(1)]); musicStatus('背景音樂已停止'); return; }
+  const sequential = request.engine === 'web' || slots.some(slot => slot?.engine === 'web');
+  if (sequential) {
+    clearTimeout(rampFrame); activeMusic = null;
+    await Promise.all([destroySlot(0), destroySlot(1)]);
+    await window.playerApp.releaseMusicWeb();
+    if (request.token !== requestedMusic) return;
+  }
+  const index = activeMusic?.index === 0 ? 1 : 0; await destroySlot(index);
+  if (request.token !== requestedMusic) return;
+  const container = document.createElement('div'); container.className = request.engine === 'web' ? 'deck web-page' : 'deck';
   const target = document.createElement('div'); container.append(target); byId('music-decks').append(container);
-  const slot = { index, token: requestedMusic, container, target, player: null, level: 0, sentLevel: 0, timeout: null, loopTimer: null, startTimer: null, endedAt: 0 }; slots[index] = slot;
+  const slot = { index, token: request.token, id: request.id, engine: request.engine, container, target, player: null, level: 0, sentLevel: 0, timeout: null, loopTimer: null, startTimer: null, endedAt: 0 }; slots[index] = slot;
+  traceMusic(slot, '開始載入');
   container.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  musicStatus('載入下一首；開始播放後才淡出目前音樂…');
+  musicStatus(sequential ? '已關閉前一個播放器，正在開啟 YouTube 網頁…' : '載入下一首；開始播放後才淡出目前音樂…');
   slot.timeout = setTimeout(() => failMusic(slot, '音樂未成功開始（30 秒）。'), 30000);
-  try {
-    const player = await window.createYouTube(target, state.musicId, {
+  void (async () => { try {
+    const create = request.engine === 'web' ? window.createMusicWeb : window.createYouTube;
+    const player = await create(target, request.id, {
       ready: player => {
         if (slots[index] !== slot) { player.destroy(); return; }
+        traceMusic(slot, '播放器就緒', player);
         // Request playback muted first. Only the playing event may unmute and start the fade.
         slot.player = player; player.setVolume(0); player.mute(); player.playVideo();
       },
       change: (code, player) => {
         if (slots[index] !== slot) return;
+        traceMusic(slot, `YouTube 事件 ${code}`, player);
         if (code !== 1) { clearTimeout(slot.startTimer); slot.startTimer = null; }
         if (code === 0 && activeMusic !== slot) { failMusic(slot, 'YouTube 在音樂尚未開始前就回報結束。'); return; }
         if (code === 0 && activeMusic === slot) {
@@ -97,10 +126,10 @@ async function loadMusic() {
           } catch { failMusic(slot, '無法確認新音樂的播放狀態。'); }
         }, 400);
       },
-      error: code => failMusic(slot, window.youtubeError(code)),
+      error: code => failMusic(slot, request.engine === 'web' ? String(code) : window.youtubeError(code)),
     });
     if (slots[index] !== slot) player.destroy(); else slot.player = player;
-  } catch (error) { failMusic(slot, error.message); }
+  } catch (error) { failMusic(slot, error.message); } })();
 }
 function musicControls() {
   if (!state || !activeMusic?.player) return;
@@ -141,6 +170,7 @@ function render(next) {
     for (const [id, key] of [['source-name', 'sourceName'], ['website', 'websiteURL'], ['video-url', 'videoURL'], ['music-url', 'musicURL'], ['quality', 'quality'], ['fps', 'fps']]) byId(id).value = state[key];
   }
   renderLibrary('music'); renderLibrary('video');
+  byId('music-engine').value = state.musicEngine;
   for (const [id, value] of [['music-volume', state.musicVolume], ['video-volume', state.videoVolume], ['fade', state.fadeMs / 1000]]) if (document.activeElement !== byId(id)) byId(id).value = value;
   byId('music-level').textContent = `${state.musicVolume}%`; byId('video-level').textContent = `${state.videoVolume}%`;
   byId('status').textContent = state.status; byId('music-status').textContent = state.musicStatus;
@@ -158,6 +188,7 @@ for (const [id, name] of [['stop-omt', 'stop-omt'], ['show-output', 'show-output
 byId('show-web').onclick = () => action('web', byId('website').value);
 byId('play-video').onclick = () => action('video', byId('video-url').value);
 byId('play-music').onclick = () => action('music', byId('music-url').value);
+byId('music-engine').onchange = event => action('music-engine', event.target.value);
 byId('music-volume').oninput = event => action('music-volume', event.target.value);
 byId('video-volume').oninput = event => action('video-volume', event.target.value);
 byId('fade').onchange = event => action('fade', Number(event.target.value) * 1000);
@@ -174,4 +205,6 @@ for (const kind of ['music', 'video']) {
   };
 }
 window.playerApp.onState(render); window.playerApp.state().then(render);
+byId('select-music-diagnostics').onclick = () => { byId('music-diagnostics').focus(); byId('music-diagnostics').select(); };
+window.addEventListener('unhandledrejection', event => traceMusic(activeMusic, '控制錯誤：' + String(event.reason?.message || event.reason)));
 window.addEventListener('beforeunload', () => { clearTimeout(rampFrame); destroySlot(0); destroySlot(1); });

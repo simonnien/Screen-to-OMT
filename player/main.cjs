@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, session, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, session, dialog, webContents } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,13 +17,14 @@ let controller, output, preview, previewTimer, previewCapturing = false, preview
 app.on('second-instance', () => { if (controller && !controller.isDestroyed()) { controller.show(); controller.focus(); } });
 let measuredFrames = 0, measuredAt = Date.now();
 let musicPriorityUntil = 0, preferenceWrites = Promise.resolve();
+let websiteGuest = null;
 let saved = {};
 try { saved = JSON.parse(fs.readFileSync(preferences, 'utf8')); } catch {}
 const state = {
   websiteURL: '', videoURL: '', musicURL: '', sourceName: 'Web YouTube 32x9', quality: '540p', fps: 30,
   musicVolume: 60, videoVolume: 100, fadeMs: 800,
   ...Object.fromEntries(Object.entries(saved).filter(([key]) => ['websiteURL', 'videoURL', 'musicURL', 'sourceName', 'quality', 'fps', 'musicVolume', 'videoVolume', 'fadeMs'].includes(key))),
-  mode: 'black', websiteEnabled: false, videoId: '', videoToken: '', videoPaused: false,
+  mode: 'black', websiteEnabled: false, websiteToken: '', videoId: '', videoToken: '', videoPaused: false,
   musicId: '', musicToken: '', musicPaused: true, seek: 0, seekToken: '', time: 0, duration: 0,
   omt: false, busy: false, omtRate: 0, status: '尚未開始 OMT', musicStatus: '背景音樂尚未開始',
   accountStatus: '登入資料保存在本機；請由 YouTube 頁面確認帳號。'
@@ -31,6 +32,7 @@ const state = {
 state.musicLibrary = mediaLibrary(saved.musicLibrary);
 state.videoLibrary = mediaLibrary(saved.videoLibrary);
 state.musicTitle = ''; state.videoTitle = '';
+state.musicEngine = saved.musicEngine === 'embed' ? 'embed' : 'web';
 if (!formats[state.quality]) state.quality = '540p';
 if (![30, 60].includes(state.fps)) state.fps = 30;
 for (const key of ['musicVolume', 'videoVolume']) { try { state[key] = level(state[key]); } catch { state[key] = 60; } }
@@ -41,6 +43,7 @@ function persist() {
   const data = {};
   for (const key of ['websiteURL', 'videoURL', 'musicURL', 'sourceName', 'quality', 'fps', 'musicVolume', 'videoVolume', 'fadeMs']) data[key] = state[key];
   data.musicLibrary = state.musicLibrary; data.videoLibrary = state.videoLibrary;
+  data.musicEngine = state.musicEngine;
   const snapshot = JSON.stringify(data);
   preferenceWrites = preferenceWrites.catch(() => {}).then(async () => {
     await fs.promises.writeFile(preferences + '.tmp', snapshot);
@@ -58,7 +61,7 @@ function trusted(event) {
 async function serveUI() {
   const files = { '/control.html': 'text/html; charset=utf-8', '/output.html': 'text/html; charset=utf-8', '/control.js': 'text/javascript; charset=utf-8',
     '/output.js': 'text/javascript; charset=utf-8', '/youtube.js': 'text/javascript; charset=utf-8', '/style.css': 'text/css; charset=utf-8',
-    '/preview.html': 'text/html; charset=utf-8', '/preview.js': 'text/javascript; charset=utf-8' };
+    '/preview.html': 'text/html; charset=utf-8', '/preview.js': 'text/javascript; charset=utf-8', '/music-web.js': 'text/javascript; charset=utf-8' };
   server = http.createServer((request, response) => {
     let route; try { route = new URL(request.url, 'http://localhost').pathname; } catch { response.writeHead(400); return response.end(); }
     if (request.method !== 'GET' || !files[route]) { response.writeHead(404); return response.end(); }
@@ -79,7 +82,12 @@ function secure(win, withWebview) {
   if (withWebview) win.webContents.on('will-attach-webview', (event, prefs, params) => {
     try {
       webURL(params.src);
-      if (params.partition !== 'persist:web-pages') throw Error('Unexpected website session');
+      const musicView = win === controller && params.partition === 'persist:youtube-account';
+      if (musicView) {
+        const url = new URL(params.src);
+        if (url.origin !== 'https://www.youtube.com' || url.pathname !== '/watch') throw Error('Unexpected music page');
+        videoID(params.src);
+      } else if (win !== output || params.partition !== 'persist:web-pages') throw Error('Unexpected website session');
       delete prefs.preload; prefs.nodeIntegration = false; prefs.contextIsolation = true; prefs.sandbox = true; prefs.webSecurity = true;
     } catch { event.preventDefault(); }
   });
@@ -98,7 +106,8 @@ function createOutput() {
 function previewImage(image) {
   if (!preview || preview.isDestroyed() || !preview.isVisible() || image.isEmpty() || Date.now() - previewAt < (Date.now() < musicPriorityUntil ? 500 : 200)) return;
   previewAt = Date.now();
-  preview.webContents.send('player-preview', 'data:image/jpeg;base64,' + image.resize({ width: 800, quality: 'good' }).toJPEG(85).toString('base64'));
+  preview.webContents.send('player-preview', { image: 'data:image/jpeg;base64,' + image.resize({ width: 800, quality: 'good' }).toJPEG(85).toString('base64'),
+    token: state.mode === 'web' ? state.websiteToken : state.videoToken });
 }
 function showPreview() {
   if (preview && !preview.isDestroyed()) { preview.show(); preview.focus(); return; }
@@ -248,6 +257,45 @@ async function logout() {
   // If OMT was active, rebuild its output view and restart capture with the same source name.
   if (wasActive) await startOMT(); publish();
 }
+async function closeGuests(host) {
+  const guests = webContents.getAllWebContents().filter(guest => !guest.isDestroyed() && guest.hostWebContents === host && guest.getType() === 'webview');
+  await Promise.all(guests.map(guest => new Promise((resolve, reject) => {
+    if (guest.isDestroyed()) return resolve();
+    const timer = setTimeout(() => { guest.removeListener('destroyed', done); reject(Error('前一個網頁尚未關閉，已取消載入下一個。')); }, 3000);
+    const done = () => { clearTimeout(timer); resolve(); };
+    guest.once('destroyed', done);
+    try { guest.close({ waitForBeforeUnload: false }); }
+    catch (error) { clearTimeout(timer); if (guest.isDestroyed()) resolve(); else reject(error); }
+  })));
+}
+ipcMain.handle('release-website', async event => {
+  if (!trusted(event) || event.sender !== output?.webContents) throw Error('不允許的來源。');
+  await closeGuests(output.webContents);
+});
+ipcMain.handle('release-music-web', async event => { controlOnly(event); await closeGuests(controller.webContents); });
+ipcMain.on('preview-input', (event, data) => {
+  try {
+    if (event.sender !== preview?.webContents || new URL(event.senderFrame.url).href !== uiOrigin + '/preview.html' || !data) return;
+    const expected = state.mode === 'web' ? state.websiteToken : state.mode === 'video' ? state.videoToken : '';
+    if (!expected || data.token !== expected || !output || output.isDestroyed()) return;
+    const target = state.mode === 'web' ? websiteGuest : output.webContents;
+    if (!target || target.isDestroyed() || (state.mode === 'web' && target.hostWebContents !== output.webContents)) return;
+    target.focus();
+    const modifiers = Array.isArray(data.modifiers) ? data.modifiers.filter(item => ['shift', 'control', 'alt', 'meta', 'leftButtonDown', 'rightButtonDown'].includes(item)) : [];
+    if (data.type === 'text') { if (typeof data.text === 'string' && data.text.length <= 4000) target.insertText(data.text).catch(() => {}); return; }
+    if (['keyDown', 'keyUp'].includes(data.type)) {
+      if (typeof data.keyCode === 'string' && data.keyCode.length <= 30) target.sendInputEvent({ type: data.type, keyCode: data.keyCode, modifiers });
+      return;
+    }
+    if (!['mouseDown', 'mouseUp', 'mouseMove', 'mouseWheel'].includes(data.type) || !Number.isFinite(data.x) || !Number.isFinite(data.y) || data.x < 0 || data.x > 1 || data.y < 0 || data.y > 1) return;
+    const [width, height] = output.getContentSize();
+    const input = { type: data.type, x: Math.min(width - 1, Math.floor(data.x * width)), y: Math.min(height - 1, Math.floor(data.y * height)), modifiers };
+    if (data.type === 'mouseWheel') {
+      input.deltaX = Math.max(-1200, Math.min(1200, Number(data.deltaX) || 0)); input.deltaY = Math.max(-1200, Math.min(1200, Number(data.deltaY) || 0)); input.canScroll = true;
+    } else { input.button = ['left', 'right', 'middle'].includes(data.button) ? data.button : 'left'; input.clickCount = data.clickCount === 2 ? 2 : 1; }
+    target.sendInputEvent(input); previewAt = 0;
+  } catch {}
+});
 ipcMain.handle('player-state', event => { if (!trusted(event)) throw Error('不允許的來源。'); return { ...state, busy }; });
 ipcMain.handle('player-action', async (event, request) => {
   try {
@@ -255,9 +303,12 @@ ipcMain.handle('player-action', async (event, request) => {
     const { action, value } = request;
     if (busy && ['start-omt', 'stop-omt', 'format', 'logout'].includes(action)) throw Error('正在開始或停止，請稍候。');
     switch (action) {
-      case 'web': state.websiteURL = webURL(value); state.websiteEnabled = true; state.mode = 'web'; createOutput(); break;
+      case 'web': state.websiteURL = webURL(value); state.websiteToken = token(); websiteGuest = null; state.videoToken = ''; state.websiteEnabled = true; state.mode = 'web'; createOutput(); break;
       case 'video': playMedia('video', value); break;
       case 'music': playMedia('music', value); break;
+      case 'music-engine':
+        if (!['web', 'embed'].includes(value)) throw Error('播放方式無效。');
+        state.musicEngine = value; if (state.musicId) state.musicToken = token(); break;
       case 'library': libraryAction(value); break;
       case 'pause-video': state.videoPaused = !state.videoPaused; break;
       case 'stop-video': state.mode = state.websiteEnabled ? 'web' : 'black'; state.videoToken = ''; state.status = '影片已停止，背景音樂恢復。'; break;
@@ -288,6 +339,14 @@ ipcMain.on('player-report', (event, data) => {
     if (data.event === 'music-settled' && data.token === state.musicToken) musicPriorityUntil = Date.now() + state.fadeMs + 1000;
     if (data.event === 'music-status' && typeof data.message === 'string') { state.musicStatus = data.message.slice(0, 160); publish(); } return;
   }
+  if (event.sender === output?.webContents && data.event === 'website-ready' && data.token === state.websiteToken && Number.isInteger(data.id)) {
+    const guest = webContents.fromId(data.id);
+    if (guest && !guest.isDestroyed() && guest.hostWebContents === output.webContents && guest.getType() === 'webview') websiteGuest = guest;
+    return;
+  }
+  if (event.sender === output?.webContents && data.event === 'website-error' && data.token === state.websiteToken) {
+    state.status = String(data.message || '網頁切換失敗。').slice(0, 160); publish(); return;
+  }
   if (event.sender !== output?.webContents || data.token !== state.videoToken || state.mode !== 'video') return;
   if (data.event === 'ended' || data.event === 'video-error') {
     state.mode = state.websiteEnabled ? 'web' : 'black'; state.videoToken = '';
@@ -308,13 +367,15 @@ app.whenReady().then(async () => {
   }
   app.on('web-contents-created', (_event, contents) => {
     if (contents.getType() === 'webview') {
+      if (contents.session === youtube) contents.setAudioMuted(true);
       contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      contents.on('will-navigate', (event, url) => { try { webURL(url); } catch { event.preventDefault(); } });
+      contents.on('will-navigate', (event, url) => { try { webURL(url); if (contents.session === youtube && !accountURL(url)) event.preventDefault(); } catch { event.preventDefault(); } });
+      contents.on('will-redirect', (event, url) => { if (contents.session === youtube && !accountURL(url)) event.preventDefault(); });
     }
   });
   controller = new BrowserWindow({ title: '網頁／YouTube → OMT', width: 1140, height: 850, minWidth: 820, minHeight: 650,
-    backgroundColor: '#101722', webPreferences: preferencesFor(youtube) });
-  controller.setMenu(null); secure(controller, false);
+    backgroundColor: '#101722', webPreferences: preferencesFor(youtube, true) });
+  controller.setMenu(null); secure(controller, true);
   controller.webContents.on('did-finish-load', publish); controller.loadURL(uiOrigin + '/control.html');
   showPreview(); previewTimer = setInterval(previewWithoutOMT, 250);
   controller.on('close', event => {
