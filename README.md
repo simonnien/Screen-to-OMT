@@ -4,6 +4,19 @@
 
 Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測試版](docs/MACOS.md)先提供 Android USB／網路與 OMT 輸出，支援 Apple 晶片及 Intel（macOS 13 以上）。兩個平台使用不同安裝包。
 
+## 直接下載
+
+目前下載版本：**1.2.0 Beta 1（測試版）**。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。
+
+| 電腦系統 | 下載程式 | 開啟方式 |
+| --- | --- | --- |
+| Windows 10／11 x64 | [下載 Windows ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.0-beta.1/Screen-to-OMT-1.2.0-beta.1-Windows.zip) | 解壓後執行 `Screen-to-OMT.exe` |
+| macOS 13 以上，Apple 晶片／Intel | [下載 Mac Universal ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.0-beta.1/Screen-to-OMT-macOS-universal-test.zip) | 解壓後將 `Screen to OMT.app` 拖入「應用程式」 |
+
+[查看所有版本與更新說明](https://github.com/simonnien/Screen-to-OMT/releases) · [Windows 使用／更新方法](docs/USER_GUIDE.md) · [Mac 安裝與權限](docs/MACOS.md)
+
+Mac 測試版尚未經 Apple 公證；實際手機連線及影音同步仍需實測。已確認的 FreeShow 1.6.7 OMT 接收僅支援影像，不會播放 OMT 聲音，詳見 [聲音與相容性說明](docs/AUDIO.md)。
+
 ## 功能
 
 - 1～4 路輸入，各自命名、開始、停止，也可全部開始或停止。
