@@ -14,6 +14,8 @@ Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測�
 
 **這是未啟動實機測試的獨立工具測試版，請先由使用者驗證。** 在目前使用的 Windows 本機下載、完整解壓縮即可，不需要另一份修改版 FreeShow。登入由使用者自行完成，Google 可能限制內嵌瀏覽器登入或影片權限。
 
+[下載獨立診斷包（定位點擊與音樂播放器建立問題）](https://github.com/simonnien/Screen-to-OMT/releases/download/web-player-v0.1.0-diagnostic.1/Web-YouTube-to-OMT-Diagnostics-Windows.zip) · [診斷步驟](docs/WEB_PLAYER_DIAGNOSTICS.md)
+
 ### 手機／視窗 → OMT：Windows 與 Mac 接收工具
 
 目前下載版本：**1.2.0 Beta 1（測試版）**。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。

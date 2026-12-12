@@ -1,7 +1,7 @@
 {
   "name": "screen-to-omt-web-player",
   "productName": "Web & YouTube to OMT",
-  "version": "0.1.0-beta.4",
+  "version": "0.1.0-diagnostic.1",
   "private": true,
   "main": "main.cjs",
   "description": "Standalone 32:9 web and YouTube playback source for OMT",

@@ -1,5 +1,10 @@
 'use strict';
 const byId = id => document.getElementById(id);
+window.addEventListener('error', event => {
+  byId('error').textContent = '介面錯誤：' + event.message;
+  window.playerApp?.report?.({ event: 'diagnostic', stage: 'control-error', message: event.message });
+});
+window.playerApp.report({ event: 'diagnostic', stage: 'control-script-start' });
 let state, initialized = false, activeMusic = null, requestedMusic = '', lastMusicControls = '', rampFrame = 0;
 const slots = [null, null];
 let musicLoadQueue = Promise.resolve();
@@ -10,6 +15,7 @@ function traceMusic(slot, event, player) {
   musicTrace.push(`${new Date().toLocaleTimeString()} ${slot?.id || ''} ${String(event).replace(/https?:\/\/\S+/g, '[網址]').slice(0, 200)}${snapshot}`);
   if (musicTrace.length > 30) musicTrace.shift();
   byId('music-diagnostics').value = musicTrace.join('\n');
+  window.playerApp.report({ event: 'diagnostic', stage: 'music-event', message: String(event) + snapshot });
 }
 const libraryVersions = { music: '', video: '' };
 function chooseMedia(kind) {
@@ -206,5 +212,9 @@ for (const kind of ['music', 'video']) {
 }
 window.playerApp.onState(render); window.playerApp.state().then(render);
 byId('select-music-diagnostics').onclick = () => { byId('music-diagnostics').focus(); byId('music-diagnostics').select(); };
+byId('export-diagnostics').onclick = () => action('export-diagnostics');
+byId('input-check').onclick = () => action('input-check');
+byId('show-native-output').onclick = () => action('show-native-output');
+window.playerApp.report({ event: 'diagnostic', stage: 'control-bindings-ready' });
 window.addEventListener('unhandledrejection', event => traceMusic(activeMusic, '控制錯誤：' + String(event.reason?.message || event.reason)));
 window.addEventListener('beforeunload', () => { clearTimeout(rampFrame); destroySlot(0); destroySlot(1); });

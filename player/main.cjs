@@ -7,11 +7,15 @@ const http = require('node:http');
 const { formats, webURL, videoID, level, sourceName, accountURL, mediaItem, mediaLibrary } = require('./rules.cjs');
 
 // Account data belongs to this Windows user and this computer, never the portable ZIP.
-const profilePath = path.join(app.getPath('appData'), 'Screen-to-OMT-Web-Player');
+const diagnosticMode = process.argv.includes('--diagnostic') || app.getVersion().includes('diagnostic');
+const profilePath = path.join(app.getPath('appData'), 'Screen-to-OMT-Web-Player' + (diagnosticMode ? '-Diagnostics' : ''));
 fs.mkdirSync(profilePath, { recursive: true });
 app.setPath('userData', profilePath);
 app.commandLine.appendSwitch('disable-background-media-suspend');
 if (!app.requestSingleInstanceLock()) app.exit(0);
+const diagnostics = require('./diagnostics.cjs')(profilePath);
+diagnostics.reset();
+diagnostics.record('app', 'start', { version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, platform: process.platform, arch: process.arch, isolated: diagnosticMode });
 const preferences = path.join(app.getPath('userData'), 'player-preferences.json');
 let controller, output, preview, previewTimer, previewCapturing = false, previewAt = 0, account, youtube, websites, helper, captureTimer, captureEpoch = 0, busy = false, exiting = false, server, uiOrigin;
 app.on('second-instance', () => { if (controller && !controller.isDestroyed()) { controller.show(); controller.focus(); } });
@@ -61,9 +65,15 @@ function trusted(event) {
 async function serveUI() {
   const files = { '/control.html': 'text/html; charset=utf-8', '/output.html': 'text/html; charset=utf-8', '/control.js': 'text/javascript; charset=utf-8',
     '/output.js': 'text/javascript; charset=utf-8', '/youtube.js': 'text/javascript; charset=utf-8', '/style.css': 'text/css; charset=utf-8',
-    '/preview.html': 'text/html; charset=utf-8', '/preview.js': 'text/javascript; charset=utf-8', '/music-web.js': 'text/javascript; charset=utf-8' };
+    '/preview.html': 'text/html; charset=utf-8', '/preview.js': 'text/javascript; charset=utf-8', '/music-web.js': 'text/javascript; charset=utf-8',
+    '/input-check.html': 'text/html; charset=utf-8', '/input-check.js': 'text/javascript; charset=utf-8' };
   server = http.createServer((request, response) => {
     let route; try { route = new URL(request.url, 'http://localhost').pathname; } catch { response.writeHead(400); return response.end(); }
+    if (request.method === 'GET' && route === '/input-check-click') {
+      const count = Number(new URL(request.url, 'http://localhost').searchParams.get('count'));
+      if (Number.isInteger(count) && count > 0 && count <= 10000) diagnostics.record('input-check', 'button-clicked', { count });
+      response.writeHead(204); return response.end();
+    }
     if (request.method !== 'GET' || !files[route]) { response.writeHead(404); return response.end(); }
     response.writeHead(200, { 'Content-Type': files[route], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
     fs.createReadStream(path.join(__dirname, route.slice(1))).pipe(response);
@@ -77,10 +87,17 @@ function preferencesFor(ses, withWebview = false) {
     nodeIntegration: false, webSecurity: true, webviewTag: withWebview, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' };
 }
 function secure(win, withWebview) {
+  const role = win === controller ? 'controller' : win === output ? 'output' : 'preview';
+  win.webContents.on('preload-error', (_event, _file, error) => diagnostics.record(role, 'preload-error', { message: error.message }));
+  win.webContents.on('render-process-gone', (_event, details) => diagnostics.record(role, 'renderer-gone', { reason: details.reason, exitCode: details.exitCode }));
+  win.webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => diagnostics.record(role, 'load-failed', { code, isMainFrame }));
+  win.webContents.on('did-finish-load', () => diagnostics.record(role, 'document-ready'));
+  win.webContents.on('did-attach-webview', (_event, guest) => diagnostics.record(role, 'guest-attached', { id: guest.id, type: guest.getType(), host: guest.hostWebContents?.id || -1 }));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   if (withWebview) win.webContents.on('will-attach-webview', (event, prefs, params) => {
     try {
+      diagnostics.record(role, 'attach-request', { partition: params.partition || '(missing)', preferencePartition: prefs.partition || '(missing)', hasSource: Boolean(params.src) });
       webURL(params.src);
       const musicView = win === controller && params.partition === 'persist:youtube-account';
       if (musicView) {
@@ -89,14 +106,20 @@ function secure(win, withWebview) {
         videoID(params.src);
       } else if (win !== output || params.partition !== 'persist:web-pages') throw Error('Unexpected website session');
       delete prefs.preload; prefs.nodeIntegration = false; prefs.contextIsolation = true; prefs.sandbox = true; prefs.webSecurity = true;
-    } catch { event.preventDefault(); }
+      diagnostics.record(role, 'attach-allowed');
+    } catch (error) {
+      diagnostics.record(role, 'attach-denied', { message: error.message }); event.preventDefault();
+      if (win === controller) state.musicStatus = '播放器建立遭拒：' + error.message;
+      else state.status = '網頁建立遭拒：' + error.message;
+      publish();
+    }
   });
 }
 function createOutput() {
   if (output && !output.isDestroyed()) return output;
   const [width, height] = formats[state.quality];
   output = new BrowserWindow({ title: 'Web YouTube 32x9 Output', width, height, useContentSize: true, show: false,
-    frame: false, backgroundColor: '#000000', webPreferences: preferencesFor(youtube, true) });
+    frame: diagnosticMode, backgroundColor: '#000000', webPreferences: preferencesFor(youtube, true) });
   output.setAspectRatio(32 / 9); output.setMenu(null); secure(output, true);
   output.on('close', event => { if (!exiting) { event.preventDefault(); output.hide(); } });
   output.webContents.on('did-finish-load', publish);
@@ -104,9 +127,9 @@ function createOutput() {
   return output;
 }
 function previewImage(image) {
-  if (!preview || preview.isDestroyed() || !preview.isVisible() || image.isEmpty() || Date.now() - previewAt < (Date.now() < musicPriorityUntil ? 500 : 200)) return;
+  if (!preview || preview.isDestroyed() || !preview.isVisible() || image.isEmpty() || Date.now() - previewAt < 500) return;
   previewAt = Date.now();
-  preview.webContents.send('player-preview', { image: 'data:image/jpeg;base64,' + image.resize({ width: 800, quality: 'good' }).toJPEG(85).toString('base64'),
+  preview.webContents.send('player-preview', { image: 'data:image/png;base64,' + image.toPNG().toString('base64'),
     token: state.mode === 'web' ? state.websiteToken : state.videoToken });
 }
 function showPreview() {
@@ -259,6 +282,7 @@ async function logout() {
 }
 async function closeGuests(host) {
   const guests = webContents.getAllWebContents().filter(guest => !guest.isDestroyed() && guest.hostWebContents === host && guest.getType() === 'webview');
+  diagnostics.record('browser', 'close-guests', { host: host.id, count: guests.length });
   await Promise.all(guests.map(guest => new Promise((resolve, reject) => {
     if (guest.isDestroyed()) return resolve();
     const timer = setTimeout(() => { guest.removeListener('destroyed', done); reject(Error('前一個網頁尚未關閉，已取消載入下一個。')); }, 3000);
@@ -274,17 +298,22 @@ ipcMain.handle('release-website', async event => {
 });
 ipcMain.handle('release-music-web', async event => { controlOnly(event); await closeGuests(controller.webContents); });
 ipcMain.on('preview-input', (event, data) => {
+  const feedback = (ok, reason, target) => {
+    if (data?.type === 'mouseMove') return;
+    diagnostics.record('preview', ok ? 'input-sent' : 'input-rejected', { type: data?.type || '', reason, target: target?.id || -1, targetType: target && !target.isDestroyed() ? target.getType() : '', outputVisible: Boolean(output?.isVisible()) });
+    if (event.sender === preview?.webContents && !event.sender.isDestroyed()) event.sender.send('preview-feedback', { ok, reason });
+  };
   try {
-    if (event.sender !== preview?.webContents || new URL(event.senderFrame.url).href !== uiOrigin + '/preview.html' || !data) return;
+    if (event.sender !== preview?.webContents || new URL(event.senderFrame.url).href !== uiOrigin + '/preview.html' || !data) { feedback(false, '來源驗證未通過'); return; }
     const expected = state.mode === 'web' ? state.websiteToken : state.mode === 'video' ? state.videoToken : '';
-    if (!expected || data.token !== expected || !output || output.isDestroyed()) return;
+    if (!expected || data.token !== expected || !output || output.isDestroyed()) { feedback(false, '尚未播放或預覽畫面已過期'); return; }
     const target = state.mode === 'web' ? websiteGuest : output.webContents;
-    if (!target || target.isDestroyed() || (state.mode === 'web' && target.hostWebContents !== output.webContents)) return;
+    if (!target || target.isDestroyed() || (state.mode === 'web' && target.hostWebContents !== output.webContents)) { feedback(false, '尚未取得可操作的網頁內容'); return; }
     target.focus();
     const modifiers = Array.isArray(data.modifiers) ? data.modifiers.filter(item => ['shift', 'control', 'alt', 'meta', 'leftButtonDown', 'rightButtonDown'].includes(item)) : [];
-    if (data.type === 'text') { if (typeof data.text === 'string' && data.text.length <= 4000) target.insertText(data.text).catch(() => {}); return; }
+    if (data.type === 'text') { if (typeof data.text === 'string' && data.text.length <= 4000) target.insertText(data.text).then(() => feedback(true, '文字已送達', target)).catch(error => feedback(false, diagnostics.clean(error.message))); return; }
     if (['keyDown', 'keyUp'].includes(data.type)) {
-      if (typeof data.keyCode === 'string' && data.keyCode.length <= 30) target.sendInputEvent({ type: data.type, keyCode: data.keyCode, modifiers });
+      if (typeof data.keyCode === 'string' && data.keyCode.length <= 30) { target.sendInputEvent({ type: data.type, keyCode: data.keyCode, modifiers }); feedback(true, '按鍵已送達', target); }
       return;
     }
     if (!['mouseDown', 'mouseUp', 'mouseMove', 'mouseWheel'].includes(data.type) || !Number.isFinite(data.x) || !Number.isFinite(data.y) || data.x < 0 || data.x > 1 || data.y < 0 || data.y > 1) return;
@@ -293,17 +322,19 @@ ipcMain.on('preview-input', (event, data) => {
     if (data.type === 'mouseWheel') {
       input.deltaX = Math.max(-1200, Math.min(1200, Number(data.deltaX) || 0)); input.deltaY = Math.max(-1200, Math.min(1200, Number(data.deltaY) || 0)); input.canScroll = true;
     } else { input.button = ['left', 'right', 'middle'].includes(data.button) ? data.button : 'left'; input.clickCount = data.clickCount === 2 ? 2 : 1; }
-    target.sendInputEvent(input); previewAt = 0;
-  } catch {}
+    target.sendInputEvent(input); previewAt = 0; feedback(true, '輸入已交給瀏覽器，請確認網頁是否回應', target);
+  } catch (error) { feedback(false, diagnostics.clean(error.message)); }
 });
 ipcMain.handle('player-state', event => { if (!trusted(event)) throw Error('不允許的來源。'); return { ...state, busy }; });
 ipcMain.handle('player-action', async (event, request) => {
   try {
     controlOnly(event); if (!request || typeof request.action !== 'string') throw Error('不允許的操作。');
     const { action, value } = request;
+    diagnostics.record('control', 'action', { action });
     if (busy && ['start-omt', 'stop-omt', 'format', 'logout'].includes(action)) throw Error('正在開始或停止，請稍候。');
     switch (action) {
       case 'web': state.websiteURL = webURL(value); state.websiteToken = token(); websiteGuest = null; state.videoToken = ''; state.websiteEnabled = true; state.mode = 'web'; createOutput(); break;
+      case 'input-check': state.websiteURL = uiOrigin + '/input-check.html'; state.websiteToken = token(); websiteGuest = null; state.videoToken = ''; state.websiteEnabled = true; state.mode = 'web'; createOutput(); diagnostics.record('input-check', 'requested'); break;
       case 'video': playMedia('video', value); break;
       case 'music': playMedia('music', value); break;
       case 'music-engine':
@@ -324,6 +355,17 @@ ipcMain.handle('player-action', async (event, request) => {
         state.quality = value.quality; state.fps = value.fps; state.sourceName = sourceName(value.name); break;
       case 'show-output': createOutput(); showPreview(); break;
       case 'hide-output': preview?.hide(); break;
+      case 'show-native-output': {
+        const win = createOutput(); win.show(); win.focus(); diagnostics.record('output', 'native-window-shown'); break;
+      }
+      case 'export-diagnostics': {
+        const result = await dialog.showSaveDialog(controller, { title: '匯出播放與點擊診斷', defaultPath: 'Screen-to-OMT-diagnostics.txt', filters: [{ name: '診斷文字', extensions: ['txt'] }] });
+        if (!result.canceled && result.filePath) {
+          const header = { version: app.getVersion(), electron: process.versions.electron, platform: process.platform, arch: process.arch, isolated: diagnosticMode, mode: state.mode, musicEngine: state.musicEngine, quality: state.quality, fps: state.fps, omt: state.omt, websiteEnabled: state.websiteEnabled, musicRequested: Boolean(state.musicToken) };
+          await fs.promises.writeFile(result.filePath, JSON.stringify(header) + '\n' + diagnostics.rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+        }
+        break;
+      }
       case 'login': showAccount(); break;
       case 'logout': busy = true; publish(); try { await logout(); } finally { busy = false; } break;
       case 'start-omt': busy = true; publish(); try { await startOMT(); } catch (error) { await stopOMT(); throw error; } finally { busy = false; } break;
@@ -331,17 +373,24 @@ ipcMain.handle('player-action', async (event, request) => {
       default: throw Error('不允許的操作。');
     }
     await persist(); publish(); return { ok: true };
-  } catch (error) { publish(); return { ok: false, error: error.message || '操作未完成。' }; }
+  } catch (error) { diagnostics.record('control', 'action-error', { message: error.message }); publish(); return { ok: false, error: error.message || '操作未完成。' }; }
 });
 ipcMain.on('player-report', (event, data) => {
   if (!trusted(event) || !data || typeof data.event !== 'string') return;
+  if (data.event === 'diagnostic') {
+    diagnostics.record(event.sender === controller?.webContents ? 'music-ui' : 'output-ui', String(data.stage || 'unknown'), { message: String(data.message || ''), code: Number.isFinite(data.code) ? data.code : -1 }); return;
+  }
   if (event.sender === controller?.webContents) {
     if (data.event === 'music-settled' && data.token === state.musicToken) musicPriorityUntil = Date.now() + state.fadeMs + 1000;
-    if (data.event === 'music-status' && typeof data.message === 'string') { state.musicStatus = data.message.slice(0, 160); publish(); } return;
+    if (data.event === 'music-status' && typeof data.message === 'string') {
+      if (state.musicStatus !== data.message.slice(0, 160)) diagnostics.record('music', 'status', { message: data.message });
+      state.musicStatus = data.message.slice(0, 160); publish();
+    } return;
   }
   if (event.sender === output?.webContents && data.event === 'website-ready' && data.token === state.websiteToken && Number.isInteger(data.id)) {
     const guest = webContents.fromId(data.id);
     if (guest && !guest.isDestroyed() && guest.hostWebContents === output.webContents && guest.getType() === 'webview') websiteGuest = guest;
+    diagnostics.record('output', 'website-ready-report', { id: data.id, found: Boolean(guest), accepted: websiteGuest === guest, guestType: guest && !guest.isDestroyed() ? guest.getType() : '', host: guest?.hostWebContents?.id || -1 });
     return;
   }
   if (event.sender === output?.webContents && data.event === 'website-error' && data.token === state.websiteToken) {
@@ -366,6 +415,7 @@ app.whenReady().then(async () => {
     ses.on('will-download', event => event.preventDefault());
   }
   app.on('web-contents-created', (_event, contents) => {
+    diagnostics.record('browser', 'contents-created', { id: contents.id, type: contents.getType() });
     if (contents.getType() === 'webview') {
       if (contents.session === youtube) contents.setAudioMuted(true);
       contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -381,7 +431,7 @@ app.whenReady().then(async () => {
   controller.on('close', event => {
     if (exiting) return;
     event.preventDefault(); exiting = true; clearInterval(previewTimer); stopPlayback();
-    stopOMT().finally(async () => { await preferenceWrites.catch(() => {}); youtube.flushStorageData(); await youtube.cookies.flushStore().catch(() => {}); server?.close(); app.quit(); });
+    stopOMT().finally(async () => { await preferenceWrites.catch(() => {}); await diagnostics.flush(); youtube.flushStorageData(); await youtube.cookies.flushStore().catch(() => {}); server?.close(); app.quit(); });
   });
 });
 app.on('window-all-closed', () => app.quit());
