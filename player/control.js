@@ -171,12 +171,16 @@ function musicControls() {
 }
 function render(next) {
   state = next;
+  byId('build-version').textContent = `Web & YouTube to OMT · ${state.version || '版本資訊缺失，請完整關閉後重開'}${state.diagnosticMode ? ' · 隔離診斷環境' : ''}`;
   if (!initialized) {
     initialized = true;
     for (const [id, key] of [['source-name', 'sourceName'], ['website', 'websiteURL'], ['video-url', 'videoURL'], ['music-url', 'musicURL'], ['quality', 'quality'], ['fps', 'fps']]) byId(id).value = state[key];
   }
   renderLibrary('music'); renderLibrary('video');
   byId('music-engine').value = state.musicEngine;
+  byId('video-engine').value = state.videoEngine;
+  if (document.activeElement !== byId('web-zoom')) byId('web-zoom').value = state.websiteZoom;
+  byId('web-zoom-value').textContent = `${state.websiteZoom}%`;
   for (const [id, value] of [['music-volume', state.musicVolume], ['video-volume', state.videoVolume], ['fade', state.fadeMs / 1000]]) if (document.activeElement !== byId(id)) byId(id).value = value;
   byId('music-level').textContent = `${state.musicVolume}%`; byId('video-level').textContent = `${state.videoVolume}%`;
   byId('status').textContent = state.status; byId('music-status').textContent = state.musicStatus;
@@ -195,6 +199,8 @@ byId('show-web').onclick = () => action('web', byId('website').value);
 byId('play-video').onclick = () => action('video', byId('video-url').value);
 byId('play-music').onclick = () => action('music', byId('music-url').value);
 byId('music-engine').onchange = event => action('music-engine', event.target.value);
+byId('video-engine').onchange = event => action('video-engine', event.target.value);
+byId('web-zoom').onchange = event => action('web-zoom', Number(event.target.value));
 byId('music-volume').oninput = event => action('music-volume', event.target.value);
 byId('video-volume').oninput = event => action('video-volume', event.target.value);
 byId('fade').onchange = event => action('fade', Number(event.target.value) * 1000);

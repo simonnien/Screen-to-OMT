@@ -10,4 +10,5 @@ contextBridge.exposeInMainWorld('playerApp', Object.freeze({
   previewInput: value => ipcRenderer.send('preview-input', value),
   releaseWebsite: id => ipcRenderer.invoke('release-website', id),
   releaseMusicWeb: () => ipcRenderer.invoke('release-music-web'),
+  releaseVideoWeb: () => ipcRenderer.invoke('release-video-web'),
 }));
