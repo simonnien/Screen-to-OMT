@@ -1,6 +1,8 @@
 'use strict';
 // Normal YouTube watch page; no media downloads, extracted URLs or account data.
 window.createMusicWeb = async (target, id, handlers = {}) => {
+  const diagnostic = (stage, message = '', code = -1) => window.playerApp.report({ event: 'diagnostic', stage, message, code });
+  diagnostic('music-web-create', 'targetConnected=' + target.isConnected);
   const view = document.createElement('webview');
   view.setAttribute('partition', 'persist:youtube-account');
   view.src = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
@@ -50,7 +52,8 @@ window.createMusicWeb = async (target, id, handlers = {}) => {
     } catch (error) { if (!destroyed) handlers.error?.('網頁播放器控制失敗：' + String(error.message).slice(0, 100)); }
     finally { loading = false; }
   }
-  view.addEventListener('dom-ready', () => { if (destroyed) return; view.setAudioMuted(true); clearInterval(timer); timer = setInterval(poll, 200); poll(); });
-  view.addEventListener('did-fail-load', event => { if (!destroyed && event.isMainFrame && event.errorCode !== -3) handlers.error?.(`YouTube 網頁載入失敗（${event.errorCode}）`); });
+  view.addEventListener('did-attach', () => diagnostic('music-web-attached'));
+  view.addEventListener('dom-ready', () => { if (destroyed) return; diagnostic('music-web-dom-ready', `width=${view.offsetWidth} height=${view.offsetHeight}`); view.setAudioMuted(true); clearInterval(timer); timer = setInterval(poll, 200); poll(); });
+  view.addEventListener('did-fail-load', event => { diagnostic('music-web-load-failed', 'mainFrame=' + event.isMainFrame, event.errorCode); if (!destroyed && event.isMainFrame && event.errorCode !== -3) handlers.error?.(`YouTube 網頁載入失敗（${event.errorCode}）`); });
   return player;
 };
