@@ -30,7 +30,7 @@ async function main() {
   } else if (!fs.existsSync(path.join(runtime, 'Web-YouTube-to-OMT.exe'))) throw Error('No existing runtime to repack');
   fs.mkdirSync(path.join(runtime, 'resources'), { recursive: true });
   const stage = path.join(root, '.cache', 'app-' + Date.now()); fs.mkdirSync(stage, { recursive: true });
-  for (const name of ['package.json', 'main.cjs', 'rules.cjs', 'preload.cjs', 'diagnostics.cjs', 'youtube.js', 'music-web.js', 'control.js', 'control.html', 'output.js', 'output.html', 'preview.js', 'preview.html', 'input-check.js', 'input-check.html', 'style.css', 'LICENSE', 'THIRD_PARTY.md']) fs.copyFileSync(path.join(root, name), path.join(stage, name));
+  for (const name of ['package.json', 'main.cjs', 'rules.cjs', 'preload.cjs', 'diagnostics.cjs', 'frame-compose.cjs', 'youtube.js', 'music-web.js', 'control.js', 'control.html', 'output.js', 'output.html', 'preview.js', 'preview.html', 'input-check.js', 'input-check.html', 'input-frame-check.js', 'input-frame-check.html', 'style.css', 'LICENSE', 'THIRD_PARTY.md']) fs.copyFileSync(path.join(root, name), path.join(stage, name));
   fs.cpSync(native, path.join(stage, 'native'), { recursive: true });
   await asar.createPackageWithOptions(stage, path.join(runtime, 'resources', 'app.asar'), { unpackDir: 'native' });
   fs.copyFileSync(path.join(root, 'README.md'), path.join(runtime, '使用說明.md'));
@@ -38,7 +38,7 @@ async function main() {
   fs.copyFileSync(path.join(native, 'OMT-LICENSE.txt'), path.join(runtime, 'OMT-LICENSE.txt'));
   const argumentsForBuild = project.version.includes('diagnostic') ? ' --diagnostic' : '';
   fs.writeFileSync(path.join(runtime, '啟動網址播放工具.cmd'), '@echo off\r\nstart "" "%~dp0Web-YouTube-to-OMT.exe"' + argumentsForBuild + '\r\n');
-  if (argumentsForBuild) fs.writeFileSync(path.join(runtime, 'Start-Diagnostics.cmd'), '@echo off\r\nstart "" "%~dp0Web-YouTube-to-OMT.exe" --diagnostic\r\n');
+  fs.writeFileSync(path.join(runtime, 'Start-Diagnostics.cmd'), '@echo off\r\nstart "" "%~dp0Web-YouTube-to-OMT.exe" --diagnostic\r\n');
   console.log('Built portable Windows tool:', runtime);
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

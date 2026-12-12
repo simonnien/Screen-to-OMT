@@ -11,7 +11,8 @@ function modifiers(event) {
   return [['shift', event.shiftKey], ['control', event.ctrlKey], ['alt', event.altKey], ['meta', event.metaKey], ['leftButtonDown', event.buttons & 1], ['rightButtonDown', event.buttons & 2]].filter(item => item[1]).map(item => item[0]);
 }
 function point(event, clamp = false) {
-  const rect = image.getBoundingClientRect(), width = Math.min(rect.width, rect.height * 32 / 9), height = width * 9 / 32;
+  const ratio = image.naturalWidth > 0 && image.naturalHeight > 0 ? image.naturalWidth / image.naturalHeight : 32 / 9;
+  const rect = image.getBoundingClientRect(), width = Math.min(rect.width, rect.height * ratio), height = width / ratio;
   const x = (event.clientX - rect.left - (rect.width - width) / 2) / width, y = (event.clientY - rect.top - (rect.height - height) / 2) / height;
   if (!width || !height || !token || (!clamp && (x < 0 || x > 1 || y < 0 || y > 1))) return null;
   return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
@@ -35,8 +36,8 @@ image.addEventListener('wheel', event => {
 image.addEventListener('contextmenu', event => event.preventDefault()); image.ondragstart = () => false;
 const special = { Enter: 'Return', Escape: 'Escape', Backspace: 'Backspace', Delete: 'Delete', Tab: 'Tab', ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
 for (const [name, type] of [['keydown', 'keyDown'], ['keyup', 'keyUp']]) keyboard.addEventListener(name, event => {
-  if (event.isComposing || !special[event.key]) return;
-  window.playerApp.previewInput({ token, type, keyCode: special[event.key], modifiers: modifiers(event) }); event.preventDefault();
+  if (event.isComposing || (!special[event.key] && event.key.length !== 1)) return;
+  window.playerApp.previewInput({ token, type, keyCode: special[event.key] || event.key, modifiers: modifiers(event) }); event.preventDefault();
 });
 keyboard.addEventListener('input', event => {
   if (event.isComposing) return;
