@@ -49,7 +49,7 @@ import AppKit
     @ObservedObject var input: InputModel
     @ObservedObject var model: MainModel
     @State private var pairing=false
-    @State private var expanded=false
+    @State private var expandedPreview: PreviewWindowController?
     var body: some View {
         GroupBox("輸入 \(input.id+1)") {
             HStack(alignment:.top,spacing:20) {
@@ -82,7 +82,7 @@ import AppKit
                     HStack {
                         Button("開始"){Task{_=await model.start(input)}}.disabled(input.isBusy || input.isRunning || input.serial.isEmpty || model.allBusy)
                         Button("停止"){Task{await input.stop()}}.disabled((!input.isRunning && !input.isBusy) || input.isStopping || model.allBusy)
-                        Button("放大預覽"){expanded=true}
+                        Button("放大預覽"){openPreview()}
                         if input.isBusy { ProgressView().controlSize(.small) }
                     }
                     Text(input.status).font(.caption).foregroundColor(.secondary).frame(maxWidth:.infinity,alignment:.leading)
@@ -91,16 +91,15 @@ import AppKit
             }.padding(10)
         }
         .sheet(isPresented:$pairing){NetworkPairView(input:input)}
-        .sheet(isPresented:$expanded){VStack {
-            preview.frame(minWidth:800,minHeight:450)
-            HStack {
-                Toggle("監聽聲音",isOn:$input.previewMonitoring)
-                Text(input.previewMonitorError ?? (input.audioEnabled ? "跟隨此路音量／靜音，關閉檢視即停止監聽。" : "請先停止此路，勾選「傳送聲音」後重新開始。")).font(.caption).foregroundColor(.secondary)
-                Spacer(); Button("關閉"){expanded=false}.keyboardShortcut(.cancelAction)
-            }
-        }.padding().frame(minWidth:840,minHeight:530).onAppear{input.previewMonitoring=true}.onDisappear{input.previewMonitoring=false}}
+        .onDisappear{expandedPreview?.close(); expandedPreview=nil}
         .onChange(of:input.network){_ in Task{await input.refresh()}}
         .task{await input.refresh()}
+    }
+    private func openPreview() {
+        if let existing=expandedPreview { existing.present(); return }
+        let controller=PreviewWindowController(input:input)
+        controller.onClose={expandedPreview=nil}
+        expandedPreview=controller; controller.present()
     }
     private var preview: some View {
         ZStack {

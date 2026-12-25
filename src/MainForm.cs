@@ -11,6 +11,33 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml;
 
+sealed class PreviewWindow : Form {
+    Rectangle savedBounds;
+    FormWindowState savedState;
+    FormBorderStyle savedBorder;
+    public bool IsFullscreen { get; private set; }
+    public Action FullscreenChanged;
+    public void ToggleFullscreen() {
+        if(!IsFullscreen) {
+            var screen=Screen.FromControl(this);
+            savedState=WindowState; savedBounds=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;
+            savedBorder=FormBorderStyle;
+            WindowState=FormWindowState.Normal; FormBorderStyle=FormBorderStyle.None; Bounds=screen.Bounds;
+            IsFullscreen=true;
+        } else {
+            FormBorderStyle=savedBorder; Bounds=savedBounds; WindowState=savedState; IsFullscreen=false;
+        }
+        if(FullscreenChanged!=null) FullscreenChanged();
+    }
+    internal bool HandlePreviewKey(Keys key) {
+        if(key==Keys.F11 || (key==Keys.Escape && IsFullscreen)) { ToggleFullscreen(); return true; }
+        return false;
+    }
+    protected override bool ProcessCmdKey(ref Message message,Keys key) {
+        return HandlePreviewKey(key) || base.ProcessCmdKey(ref message,key);
+    }
+}
+
 sealed class InputRow {
     public readonly GroupBox Panel=new GroupBox {Width=1010,Height=320,Margin=new Padding(0,0,0,8)};
     public readonly TextBox Name=new TextBox {Left=75,Top=25,Width=260,MaxLength=40};
@@ -37,10 +64,11 @@ sealed class InputRow {
     public readonly TrackBar Volume=new TrackBar {Left=270,Top=200,Width=235,Minimum=0,Maximum=100,Value=100,TickFrequency=25,SmallChange=5,LargeChange=10,AccessibleName="此裝置的 OMT 音量"};
     public readonly Label VolumeLabel=new Label {Left=515,Top=210,Width=100,Text="100%"};
     public readonly Label AudioStatus=new Label {Left=670,Top=212,Width=320,Height=75,Text="聲音已關閉"};
-    public Form Viewer;
+    public PreviewWindow Viewer;
     public PictureBox LargePreview;
     public CheckBox Monitor;
     public Label MonitorStatus;
+    public Button FullscreenButton;
     public Action<bool> MonitorChanged;
     public bool Busy;
     public bool PreviewBusy,PreviewExpanded;
@@ -70,16 +98,19 @@ sealed class InputRow {
     }
     public void InspectImage() {
         if(Viewer!=null && !Viewer.IsDisposed) { Viewer.Activate(); return; }
-        Viewer=new Form {Text=Name.Text+"｜預覽",Width=980,Height=600};
+        Viewer=new PreviewWindow {Text=Name.Text+"｜預覽",Width=980,Height=600,KeyPreview=true};
         LargePreview=new PictureBox {Dock=DockStyle.Fill,BackColor=Color.Black,SizeMode=PictureBoxSizeMode.Zoom};
         if(Preview.Image!=null) LargePreview.Image=(Image)Preview.Image.Clone();
         Viewer.Controls.Add(LargePreview);
-        var audioBar=new FlowLayoutPanel {Dock=DockStyle.Bottom,Height=48,Padding=new Padding(8)};
+        var audioBar=new FlowLayoutPanel {Dock=DockStyle.Bottom,Height=48,MinimumSize=new Size(0,48),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8)};
         Monitor=new CheckBox {Text="監聽聲音",Checked=true,AutoSize=true};
         MonitorStatus=new Label {AutoSize=true,MaximumSize=new Size(680,40),Text="請先勾選此路「傳送聲音」並開始輸入。"};
-        audioBar.Controls.Add(Monitor); audioBar.Controls.Add(MonitorStatus); Viewer.Controls.Add(audioBar);
+        FullscreenButton=new Button {Text="全螢幕（F11）",AutoSize=true,Height=30};
+        FullscreenButton.Click+=delegate { Viewer.ToggleFullscreen(); };
+        Viewer.FullscreenChanged=delegate { FullscreenButton.Text=Viewer.IsFullscreen?"退出全螢幕（Esc）":"全螢幕（F11）"; };
+        audioBar.Controls.Add(FullscreenButton); audioBar.Controls.Add(Monitor); audioBar.Controls.Add(MonitorStatus); Viewer.Controls.Add(audioBar);
         Monitor.CheckedChanged+=delegate { if(MonitorChanged!=null) MonitorChanged(Monitor.Checked); };
-        Viewer.FormClosed+=delegate { if(MonitorChanged!=null) MonitorChanged(false); if(LargePreview.Image!=null) LargePreview.Image.Dispose(); LargePreview=null; Viewer=null; Monitor=null; MonitorStatus=null; };
+        Viewer.FormClosed+=delegate { if(MonitorChanged!=null) MonitorChanged(false); if(LargePreview.Image!=null) LargePreview.Image.Dispose(); LargePreview=null; Viewer=null; Monitor=null; MonitorStatus=null; FullscreenButton=null; };
         Viewer.Show();
         if(MonitorChanged!=null) MonitorChanged(true);
     }
