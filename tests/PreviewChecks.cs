@@ -32,11 +32,14 @@ static class PreviewChecks {
         previewRow.FullscreenButton.PerformClick(); Application.DoEvents();
         if(!previewRow.Viewer.IsFullscreen || previewRow.Viewer.FormBorderStyle!=FormBorderStyle.None || previewRow.Viewer.Bounds!=Screen.FromControl(previewRow.Viewer).Bounds)
             throw new Exception("Fullscreen does not cover the viewer's current monitor");
+        if(previewRow.FullscreenButton.Parent.Visible || previewRow.Monitor.Visible || previewRow.LargePreview.Bounds!=previewRow.Viewer.ClientRectangle)
+            throw new Exception("Fullscreen retained the control bar or reserved its space");
         if(!monitoring || changes!=1) throw new Exception("Fullscreen interrupted audio monitoring");
         previewRow.Monitor.Focus();
         if(!previewRow.Viewer.HandlePreviewKey(Keys.Escape)) throw new Exception("Escape did not exit fullscreen");
         Application.DoEvents();
         if(previewRow.Viewer.IsFullscreen || previewRow.Viewer.Bounds!=normalBounds) throw new Exception("Fullscreen did not restore normal bounds");
+        if(!previewRow.FullscreenButton.Parent.Visible || !previewRow.Monitor.Visible) throw new Exception("Exiting fullscreen did not restore controls");
         previewRow.Viewer.WindowState=FormWindowState.Maximized; Application.DoEvents();
         previewRow.Viewer.HandlePreviewKey(Keys.F11); previewRow.Viewer.HandlePreviewKey(Keys.Escape); Application.DoEvents();
         if(previewRow.Viewer.WindowState!=FormWindowState.Maximized) throw new Exception("Fullscreen did not restore maximized state");

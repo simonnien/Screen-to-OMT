@@ -124,7 +124,11 @@ sealed class InputRow {
         MonitorStatus=new Label {AutoSize=true,MaximumSize=new Size(680,40),Text="請先勾選此路「傳送聲音」並開始輸入。"};
         FullscreenButton=new Button {Text="全螢幕（F11）",AutoSize=true,Height=30};
         FullscreenButton.Click+=delegate { Viewer.ToggleFullscreen(); };
-        Viewer.FullscreenChanged=delegate { FullscreenButton.Text=Viewer.IsFullscreen?"退出全螢幕（Esc）":"全螢幕（F11）"; FitViewer(Preview.Image); };
+        Viewer.FullscreenChanged=delegate {
+            audioBar.Visible=!Viewer.IsFullscreen;
+            FullscreenButton.Text=Viewer.IsFullscreen?"退出全螢幕（Esc）":"全螢幕（F11）";
+            FitViewer(Preview.Image);
+        };
         audioBar.Controls.Add(FullscreenButton); audioBar.Controls.Add(Monitor); audioBar.Controls.Add(MonitorStatus); Viewer.Controls.Add(audioBar);
         Monitor.CheckedChanged+=delegate { if(MonitorChanged!=null) MonitorChanged(Monitor.Checked); };
         Viewer.FormClosed+=delegate { if(MonitorChanged!=null) MonitorChanged(false); if(LargePreview.Image!=null) LargePreview.Image.Dispose(); LargePreview=null; Viewer=null; Monitor=null; MonitorStatus=null; FullscreenButton=null; };
