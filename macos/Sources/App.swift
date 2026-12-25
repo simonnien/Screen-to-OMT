@@ -91,7 +91,14 @@ import AppKit
             }.padding(10)
         }
         .sheet(isPresented:$pairing){NetworkPairView(input:input)}
-        .sheet(isPresented:$expanded){VStack { preview.frame(minWidth:800,minHeight:450);Button("關閉"){expanded=false}.keyboardShortcut(.cancelAction) }.padding().frame(minWidth:840,minHeight:510)}
+        .sheet(isPresented:$expanded){VStack {
+            preview.frame(minWidth:800,minHeight:450)
+            HStack {
+                Toggle("監聽聲音",isOn:$input.previewMonitoring)
+                Text(input.previewMonitorError ?? (input.audioEnabled ? "跟隨此路音量／靜音，關閉檢視即停止監聽。" : "請先停止此路，勾選「傳送聲音」後重新開始。")).font(.caption).foregroundColor(.secondary)
+                Spacer(); Button("關閉"){expanded=false}.keyboardShortcut(.cancelAction)
+            }
+        }.padding().frame(minWidth:840,minHeight:530).onAppear{input.previewMonitoring=true}.onDisappear{input.previewMonitoring=false}}
         .onChange(of:input.network){_ in Task{await input.refresh()}}
         .task{await input.refresh()}
     }

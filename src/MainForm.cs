@@ -39,6 +39,9 @@ sealed class InputRow {
     public readonly Label AudioStatus=new Label {Left=670,Top=212,Width=320,Height=75,Text="聲音已關閉"};
     public Form Viewer;
     public PictureBox LargePreview;
+    public CheckBox Monitor;
+    public Label MonitorStatus;
+    public Action<bool> MonitorChanged;
     public bool Busy;
     public bool PreviewBusy,PreviewExpanded;
     public long PreviewFrame=-1;
@@ -71,8 +74,14 @@ sealed class InputRow {
         LargePreview=new PictureBox {Dock=DockStyle.Fill,BackColor=Color.Black,SizeMode=PictureBoxSizeMode.Zoom};
         if(Preview.Image!=null) LargePreview.Image=(Image)Preview.Image.Clone();
         Viewer.Controls.Add(LargePreview);
-        Viewer.FormClosed+=delegate { if(LargePreview.Image!=null) LargePreview.Image.Dispose(); LargePreview=null; Viewer=null; };
+        var audioBar=new FlowLayoutPanel {Dock=DockStyle.Bottom,Height=48,Padding=new Padding(8)};
+        Monitor=new CheckBox {Text="監聽聲音",Checked=true,AutoSize=true};
+        MonitorStatus=new Label {AutoSize=true,MaximumSize=new Size(680,40),Text="請先勾選此路「傳送聲音」並開始輸入。"};
+        audioBar.Controls.Add(Monitor); audioBar.Controls.Add(MonitorStatus); Viewer.Controls.Add(audioBar);
+        Monitor.CheckedChanged+=delegate { if(MonitorChanged!=null) MonitorChanged(Monitor.Checked); };
+        Viewer.FormClosed+=delegate { if(MonitorChanged!=null) MonitorChanged(false); if(LargePreview.Image!=null) LargePreview.Image.Dispose(); LargePreview=null; Viewer=null; Monitor=null; MonitorStatus=null; };
         Viewer.Show();
+        if(MonitorChanged!=null) MonitorChanged(true);
     }
 }
 
@@ -152,6 +161,7 @@ sealed class ScreenToOmt : Form {
             row.Start.Click+=async delegate { await StartOne(index,true); };
             row.Stop.Click+=async delegate { await StopOne(index); };
             row.Inspect.Click+=delegate { row.InspectImage(); };
+            row.MonitorChanged=delegate(bool enabled) { if(inputs[index]!=null) inputs[index].SetPreviewMonitoring(enabled); };
         }
         LoadPreferences(); loading=false;
         inputCount.ValueChanged+=delegate { UpdateRows(); SavePreferences(); };
@@ -289,6 +299,7 @@ sealed class ScreenToOmt : Form {
             channel.Start(engines,job);
             if(engines) await channel.StartAudio(job);
             inputs[index]=channel;
+            channel.SetPreviewMonitoring(row.Monitor!=null && row.Monitor.Checked);
             previous[index]=0; row.Status.Text="已開始，等待畫面"; SavePreferences();
         } catch(Exception ex) { failure=ex; }
         if(failure!=null) {
@@ -304,7 +315,7 @@ sealed class ScreenToOmt : Form {
         var row=rows[index]; if(row.Busy) return;
         row.Busy=true; UpdateRows(); InputChannel channel;
         channel=inputs[index]; inputs[index]=null;
-        try { if(channel!=null) await channel.Stop(); row.SetImage(null); row.Status.Text="已停止"; row.AudioStatus.Text="聲音已停止"; }
+        try { if(channel!=null) await channel.Stop(); row.SetImage(null); row.Status.Text="已停止"; row.AudioStatus.Text="聲音已停止"; if(row.MonitorStatus!=null) row.MonitorStatus.Text="輸入已停止，監聽聲音也已停止。"; }
         catch(Exception ex) { row.Status.Text="停止時發生錯誤："+ex.Message; }
         try { await ReleaseUnusedSession(); }
         catch(Exception ex) { row.Status.Text="清理失敗："+ex.Message; }
@@ -357,6 +368,8 @@ sealed class ScreenToOmt : Form {
         for(int i=0;i<4;i++) {
             var input=inputs[i]; if(input==null || rows[i].Busy) continue;
             rows[i].AudioStatus.Text=input.AudioEnabled?(rows[i].Muted.Checked?"靜音｜":"音量 "+rows[i].Volume.Value+"%｜")+input.AudioStatus:"聲音已關閉";
+            if(rows[i].Monitor!=null) rows[i].Monitor.Enabled=input.AudioEnabled && !input.HasLocalSourceAudio;
+            if(rows[i].MonitorStatus!=null) rows[i].MonitorStatus.Text=!input.AudioEnabled?"請先停止此路，勾選「傳送聲音」後重新開始。":input.HasLocalSourceAudio?"此來源由原程式播放聲音，這裡不重複播放。":input.PreviewAudio.Error??(rows[i].Monitor.Checked?"監聽此路聲音；跟隨該路音量／靜音，關閉視窗即停止監聽。":"監聽已關閉；OMT 輸出繼續。");
             bool exited=false;
             try { exited=(input.Receiver!=null && input.Receiver.HasExited) || (input.Scrcpy!=null && input.Scrcpy.HasExited); } catch(InvalidOperationException) { exited=true; }
             if(exited || input.Error!=null) {

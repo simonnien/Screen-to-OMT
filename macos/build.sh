@@ -40,7 +40,7 @@ for arch in arm64 x86_64; do
   clang++ -std=c++17 -O2 -arch "$arch" -mmacosx-version-min=13.0 -isysroot "$SDK" -I "$WORK/deps/omt/Libraries/MacOS" -c "$ROOT/macos/Sources/OMTBridge.cpp" -o "$WORK/bridge-$arch.o"
   swiftc -swift-version 5 -O -target "$arch-apple-macos13.0" -sdk "$SDK" -import-objc-header "$ROOT/macos/Sources/OMTBridge.h" \
     "$ROOT/macos/Sources/"*.swift "$WORK/bridge-$arch.o" -L "$APP/Contents/Frameworks" -lomt -lvmx -lc++ \
-    -framework AppKit -framework SwiftUI -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework CoreImage \
+    -framework AVFoundation -framework AppKit -framework SwiftUI -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework CoreImage \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o "$WORK/ScreenToOMT-$arch"
 done
 lipo -create "$WORK/ScreenToOMT-arm64" "$WORK/ScreenToOMT-x86_64" -output "$APP/Contents/MacOS/ScreenToOMT"

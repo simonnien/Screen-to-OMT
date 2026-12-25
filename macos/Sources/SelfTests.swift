@@ -1,6 +1,7 @@
 import Foundation
 
 func runSelfTests() throws {
+    try checkPreviewAudio()
     func check(_ condition: Bool,_ message: String) throws { if !condition { throw InputFailure.message(message) } }
     func rejects(_ value: String) throws {
         do { _=try InputValidation.endpoint(value) } catch { return }
@@ -25,4 +26,31 @@ func runSelfTests() throws {
         try process.run(); process.waitUntilExit(); try check(process.terminationStatus==0,"Bundled runtime cannot execute on this architecture")
     }
     try check(sto_self_test()==0,"Native OMT video/audio/gain/mute and framed PCM checks failed")
+}
+
+private final class FakePreviewSink: PreviewAudioSink {
+    var packets=0,stops=0,lastVolume=0,lastMuted=false
+    func play(_ pcm: Data,volume: Int,muted: Bool,done: @escaping ()->Void) throws {
+        packets+=1; lastVolume=volume; lastMuted=muted
+        // Do not complete: simulate a stalled device to verify the scheduling cap.
+    }
+    func stop() { stops+=1 }
+}
+private func checkPreviewAudio() throws {
+    let sink=FakePreviewSink(),otherSink=FakePreviewSink(),data=Data(repeating:0,count:1920)
+    let first=AudioPreview(factory:{sink}),second=AudioPreview(factory:{otherSink})
+    func require(_ value: Bool) throws { if !value { throw InputFailure.message("Preview audio lifecycle/isolation check failed") } }
+    first.enqueue(data,volume:50,muted:false); first.drain(); try require(sink.packets==0)
+    first.setEnabled(true); second.setEnabled(true)
+    for _ in 0..<20 { first.enqueue(data,volume:50,muted:true) }
+    second.enqueue(data,volume:100,muted:false); first.drain(); second.drain()
+    try require(sink.packets==4 && sink.lastVolume==50 && sink.lastMuted && otherSink.packets==1)
+    first.setEnabled(false); first.enqueue(data,volume:50,muted:false); first.drain()
+    try require(sink.packets==4 && sink.stops==1 && otherSink.stops==0)
+    first.setEnabled(true); first.enqueue(data,volume:100,muted:false); first.drain()
+    try require(sink.packets==5 && !sink.lastMuted)
+    first.setEnabled(false); second.setEnabled(false); first.drain(); second.drain()
+    let failed=AudioPreview(factory:{throw InputFailure.message("fixture")})
+    failed.setEnabled(true); failed.enqueue(data,volume:100,muted:false); failed.drain()
+    try require(failed.error != nil); failed.setEnabled(false); failed.drain()
 }
