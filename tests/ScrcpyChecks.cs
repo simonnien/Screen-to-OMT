@@ -16,6 +16,8 @@ static class ScrcpyChecks {
             foreach(string serial in new[]{"--select-usb","USB001 --other","USB\"001","USB\n001"}) Invalid(()=>AdbClient.ValidateSerial(serial));
             string title="WSO-"+new string('a',32);
             string usb=ScrcpySession.Arguments("USB001",title,1920,1080,60);
+            string automatic=ScrcpySession.Arguments("USB001",title,1280,720,60,true);
+            Check(!automatic.Contains("--window-width") && !automatic.Contains("--window-height") && automatic.Contains("--max-size=1280"),"Auto aspect forced a 16:9 source window");
             Check(usb.Contains("--serial=USB001") && usb.Contains("--max-fps=60") && usb.Contains("--no-control"),"Explicit selection or display-only mode lost");
             string network=ScrcpySession.Arguments("192.168.1.20:37123",title,1280,720,0);
             Check(network.Contains("--serial=192.168.1.20:37123") && !network.Contains("--max-fps"),"Unlimited source rate was capped");

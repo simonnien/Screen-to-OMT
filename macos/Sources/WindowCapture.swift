@@ -63,7 +63,9 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
     func start(window: SCWindow,name: String) async throws {
         guard let created=name.withCString({sto_create($0)}) else { throw InputFailure.message("無法建立 OMT 輸出。") }
+        let initial=followAspect ? dimensions(window.frame) : (width,height)
         queue.sync {
+            width=initial.0; height=initial.1
             sender=created; active=true; rateStart=ProcessInfo.processInfo.systemUptime
             measuredRate=requestedRate==0 ? 60 : requestedRate
             let timer=DispatchSource.makeTimerSource(queue:queue)
@@ -72,8 +74,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             heartbeat=timer; timer.resume()
         }
         let config=SCStreamConfiguration()
-        if followAspect { let size=dimensions(window.frame); width=size.0; height=size.1 }
-        config.width=width; config.height=height
+        config.width=initial.0; config.height=initial.1
         config.minimumFrameInterval=CMTime(value:1,timescale:Int32(requestedRate==0 ? 240 : requestedRate))
         config.pixelFormat=kCVPixelFormatType_32BGRA; config.queueDepth=3
         config.showsCursor=false; config.capturesAudio=false; config.scalesToFit=true
@@ -85,6 +86,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         try await capture.startCapture()
         if followAspect {
             geometryTask=Task { [weak self,weak capture] in
+                var configured=initial
                 while !Task.isCancelled {
                     do {
                         try await Task.sleep(nanoseconds:500_000_000)
@@ -92,11 +94,11 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                         let content=try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false)
                         guard !Task.isCancelled,let current=content.windows.first(where:{$0.windowID==window.windowID && $0.owningApplication?.processID==window.owningApplication?.processID}) else { continue }
                         let size=self.dimensions(current.frame)
-                        let changed=self.queue.sync { self.width != size.0 || self.height != size.1 }
+                        let changed=configured.0 != size.0 || configured.1 != size.1
                         if changed {
                             config.width=size.0; config.height=size.1
                             try await capture.updateConfiguration(config)
-                            self.queue.sync { self.width=size.0; self.height=size.1 }
+                            configured=size
                         }
                     } catch is CancellationError { return }
                       catch { /* Transient source enumeration failure: keep last valid size. */ }
@@ -122,7 +124,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 guard let self=self else { return }
                 defer{self.previewSlot.signal()}
                 let image=CIImage(cvPixelBuffer:pixels)
-                let scale=min(1,640/image.extent.width)
+                let scale=min(1,640/max(image.extent.width,image.extent.height))
                 let thumbnail=image.transformed(by:CGAffineTransform(scaleX:scale,y:scale))
                 if let rendered=self.context.createCGImage(thumbnail,from:thumbnail.extent) { self.onPreview?(rendered) }
             }

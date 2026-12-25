@@ -15,6 +15,8 @@ func runSelfTests() throws {
     try check(try InputValidation.endpoint("[::1]:37123")=="[::1]:37123","IPv6 rejected")
     for value in ["127.0.0.1","127.0.0.1:0","127.0.0.1:65536","127.0.0.1:5555/path","user@127.0.0.1:5555","example.com:5555","127.0.0.1:5555 --x"] { try rejects(value) }
     let usb=try scrcpyArguments(serial:"USB001",title:"test",width:1920,height:1080,fps:60)
+    let automatic=try scrcpyArguments(serial:"USB001",title:"test",width:1280,height:720,fps:60,followAspect:true)
+    try check(!automatic.contains(where:{$0.hasPrefix("--window-width=") || $0.hasPrefix("--window-height=")}) && automatic.contains("--max-size=1280"),"Auto aspect forced a 16:9 source window")
     try check(usb.contains("--serial=USB001") && usb.contains("--max-fps=60") && usb.contains("--no-control"),"Explicit device/rate selection lost")
     let unlimited=try scrcpyArguments(serial:"192.168.1.20:37123",title:"test",width:1280,height:720,fps:0)
     try check(!unlimited.contains(where:{$0.hasPrefix("--max-fps")}),"Maximum mode was capped")
