@@ -16,6 +16,10 @@ struct Frame {
     public IntPtr FrameMetadata; public int FrameMetadataLength;
 }
 static class Native {
+    [DllImport("libomt",CallingConvention=CallingConvention.Cdecl)] public static extern void omt_setloggingfilename(string filename);
+    [DllImport("libgstreamer-1.0-0.dll",CallingConvention=CallingConvention.Cdecl)] public static extern IntPtr gst_element_get_bus(IntPtr element);
+    [DllImport("libgstreamer-1.0-0.dll",CallingConvention=CallingConvention.Cdecl)] public static extern IntPtr gst_bus_timed_pop_filtered(IntPtr bus,ulong timeout,int types);
+    [DllImport("libgstreamer-1.0-0.dll",CallingConvention=CallingConvention.Cdecl)] public static extern void gst_mini_object_unref(IntPtr value);
     [DllImport("libglib-2.0-0.dll",CallingConvention=CallingConvention.Cdecl)] public static extern void g_error_free(IntPtr error);
     [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint processId);
     [StructLayout(LayoutKind.Sequential)] public struct BasicJob { public long A,B; public uint Flags; public UIntPtr Min,Max; public uint Processes; public UIntPtr Affinity; public uint Priority,Scheduling; }

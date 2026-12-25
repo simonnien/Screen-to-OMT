@@ -43,6 +43,7 @@ sealed class OmtOutput : IDisposable {
     public IntPtr Handle;
     public string Address;
     public OmtOutput(string name) {
+        Native.omt_setloggingfilename(null);
         Handle=CreateUtf8(Encoding.UTF8.GetBytes(name+"\0"),0);
         if(Handle==IntPtr.Zero) throw new Exception("無法建立 OMT："+name);
         var address=new byte[1024]; AddressUtf8(Handle,address,address.Length);
@@ -87,6 +88,11 @@ sealed class InputChannel {
     public ScrcpySession Scrcpy;
     public bool AudioEnabled;
     public volatile string AudioStatus="聲音已關閉";
+    internal readonly PreviewAudio PreviewAudio=new PreviewAudio();
+    public bool HasLocalSourceAudio { get { return UseSmartView || (CaptureHwnd!=IntPtr.Zero && ScrcpySerial==null); } }
+    public void SetPreviewMonitoring(bool enabled) {
+        lock(outputLock) PreviewAudio.SetEnabled(enabled && AudioEnabled && !HasLocalSourceAudio && Running);
+    }
     int volume=100;
     bool muted;
     double lastAudio=-100;
@@ -95,12 +101,13 @@ sealed class InputChannel {
     readonly float[] silence=new float[9600];
     public void SetAudio(int level,bool mute) {
         if(level<0 || level>100) throw new ArgumentOutOfRangeException("level");
-        lock(outputLock) { volume=level; muted=mute; }
+        lock(outputLock) { if(muted!=mute || level==0) PreviewAudio.Reset(); volume=level; muted=mute; }
     }
     public void AcceptAudio(byte[] pcm,int count) {
         lock(outputLock) {
             if(!Running || !AudioEnabled || Output==null) return;
-            Output.SendAudio(AudioPcm.Planar(pcm,count,volume,muted)); lastAudio=Video.Clock.Elapsed.TotalSeconds;
+            var samples=AudioPcm.Planar(pcm,count,volume,muted);
+            Output.SendAudio(samples); PreviewAudio.Push(samples); lastAudio=Video.Clock.Elapsed.TotalSeconds;
         }
     }
     public async Task StartAudio(IntPtr job) {
@@ -246,6 +253,7 @@ sealed class InputChannel {
     }
     public void MarkDisconnected() {
         lock(outputLock) {
+            PreviewAudio.Reset();
             lock(FrameLock) { LastFrameTime=-100; }
             rateStart=-1; rateFrames=0;
             if(Output!=null) Output.Send(black,Width,Height,OutputFps);
@@ -266,6 +274,7 @@ sealed class InputChannel {
     }
     public async Task Stop() {
         Running=false;
+        lock(outputLock) PreviewAudio.Dispose();
         if(androidAudio!=null) { await androidAudio.Stop(); androidAudio=null; }
         if(pipeAudio!=null) { await pipeAudio.Stop(); pipeAudio=null; }
         if(Receiver!=null) {

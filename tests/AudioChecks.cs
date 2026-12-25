@@ -6,6 +6,27 @@ using System.Threading;
 using System.Threading.Tasks;
 
 static class AudioChecks {
+    sealed class FakePreview : IPreviewPlayback {
+        public int Frames,Stops;
+        public float Left,Right;
+        public void Push(float[] samples) { Frames++; Left=samples[0]; Right=samples[samples.Length/2]; }
+        public void Dispose() { Stops++; }
+    }
+    static void CheckPreviewMonitor() {
+        var sink=new FakePreview(); bool unavailable=false;
+        var first=new PreviewAudio(()=> { if(unavailable) throw new IOException("fixture"); return sink; });
+        var otherSink=new FakePreview(); var second=new PreviewAudio(()=>otherSink);
+        float[] samples=AudioPcm.Planar(Pcm(),1920,50,false);
+        first.Push(samples); Assert(sink.Frames==0,"Closed preview played audio");
+        first.SetEnabled(true); second.SetEnabled(true); first.Push(samples); second.Push(samples);
+        Assert(sink.Frames==1 && sink.Left==.25f && sink.Right==-.125f,"Preview did not follow source gain/stereo");
+        first.Push(AudioPcm.Planar(Pcm(),1920,100,true)); Assert(sink.Left==0 && sink.Right==0,"Preview did not follow mute");
+        first.SetEnabled(false); int before=sink.Frames; first.Push(samples); second.Push(samples);
+        Assert(sink.Frames==before && sink.Stops==1 && otherSink.Frames==2,"Closing one preview affected another source");
+        unavailable=true; first.SetEnabled(true); first.Push(samples); Assert(first.Error!=null,"Monitor failure not reported");
+        first.SetEnabled(false); unavailable=false; first.SetEnabled(true); first.Push(samples); Assert(first.Error==null && sink.Frames==before+1,"Preview retry failed");
+        first.Dispose(); second.Dispose();
+    }
     static void Assert(bool valid,string reason) { if(!valid) throw new Exception(reason); }
     static byte[] Pcm(int samples=480) {
         var bytes=new byte[samples*4];
@@ -29,6 +50,7 @@ static class AudioChecks {
         catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
     static async Task Run(string root) {
+        CheckPreviewMonitor();
         var converted=AudioPcm.Planar(Pcm(2),8,50,false);
         Assert(converted.Length==4 && converted[0]==.25f && converted[2]==-.125f,"Planar conversion/gain");
         Assert(AudioPcm.Planar(Pcm(2),8,100,true)[0]==0,"Mute conversion");
@@ -38,6 +60,10 @@ static class AudioChecks {
         }
         bool truncated=false; try { await AudioPcm.ReadExactly(new MemoryStream(new byte[3]),new byte[4],4); } catch(EndOfStreamException) { truncated=true; } Assert(truncated,"Truncated PCM accepted");
         Video.Configure(root);
+        using(var playback=new GstPreviewPlayback("fakesink sync=false")) {
+            for(int n=0;n<6;n++) { playback.Push(new float[960]); await Task.Delay(20); }
+        }
+        Console.WriteLine("PASS: preview monitor routing, stereo gain/mute, independent close, retry and native bounded PCM playback pipeline");
         var first=new InputChannel(root,90,"","Audio check 1",960,540,30) {AudioEnabled=true};
         var second=new InputChannel(root,91,"","Audio check 2",960,540,30) {AudioEnabled=true};
         first.Start(false,IntPtr.Zero); second.Start(false,IntPtr.Zero);

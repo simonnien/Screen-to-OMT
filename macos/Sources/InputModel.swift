@@ -15,6 +15,8 @@ final class InputModel: ObservableObject, Identifiable {
     @Published var muted: Bool { didSet{updateAudio();save()} }
     @Published var volume: Double { didSet{updateAudio();save()} }
     @Published var audioStatus="聲音已關閉"
+    @Published var previewMonitoring=false { didSet{previewMonitorError=nil; capture?.setPreviewMonitoring(previewMonitoring && audioEnabled)} }
+    @Published var previewMonitorError: String?
     @Published var serial=""
     @Published var devices=[AndroidDevice]()
     @Published var status="更新清單並選取手機。"
@@ -48,7 +50,10 @@ final class InputModel: ObservableObject, Identifiable {
         defaults.set(quality,forKey:prefix+"quality"); defaults.set(fps,forKey:prefix+"fps")
         defaults.set(audioEnabled,forKey:prefix+"audioEnabled"); defaults.set(muted,forKey:prefix+"muted"); defaults.set(volume,forKey:prefix+"volume")
     }
-    private func updateAudio() { capture?.setAudio(enabled:audioEnabled,muted:muted,volume:Int(volume)) }
+    private func updateAudio() {
+        capture?.setAudio(enabled:audioEnabled,muted:muted,volume:Int(volume))
+        capture?.setPreviewMonitoring(previewMonitoring && audioEnabled)
+    }
     func refresh() async {
         let token=UUID(); refreshGeneration=token; isRefreshing=true
         defer{if refreshGeneration==token { isRefreshing=false }}
@@ -105,7 +110,7 @@ final class InputModel: ObservableObject, Identifiable {
                 do {
                     try await session.start(deliver:{ [weak self] pcm in
                         receiver.receiveAudio(pcm)
-                        Task { @MainActor in guard let self=self,self.generation==token else { return }; if self.audioStatus != "音訊傳送中" { self.audioStatus="音訊傳送中" } }
+                        Task { @MainActor in guard let self=self,self.generation==token else { return }; if self.audioStatus != "音訊傳送中" { self.audioStatus="音訊傳送中" }; self.previewMonitorError=self.capture?.monitorError }
                     },ended:{ [weak self] in Task { @MainActor in guard let self=self,self.generation==token else { return }; self.audioStatus="音訊已中斷，請重新開始此路。" } })
                     if generation != token { await session.stop() }
                 } catch { await session.stop(); if generation==token { audioStatus=error.localizedDescription } }

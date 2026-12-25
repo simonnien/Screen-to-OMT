@@ -18,6 +18,9 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var active=false
     private var audioEnabled=false,audioMuted=false
     private var audioVolume: Int32=100
+    private let monitor=AudioPreview()
+    var monitorError: String? { monitor.error }
+    func setPreviewMonitoring(_ value: Bool) { monitor.setEnabled(value) }
     private var lastAudio = -100.0
     private let silentAudio=Data(repeating:0,count:19200)
     private var lastFrame=0.0,lastPreview=0.0,rateStart=0.0
@@ -29,13 +32,17 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
 
     init(width: Int,height: Int,fps: Int) { self.width=width; self.height=height; requestedRate=fps }
     func setAudio(enabled: Bool,muted: Bool,volume: Int) {
-        queue.async { self.audioEnabled=enabled; self.audioMuted=muted; self.audioVolume=Int32(max(0,min(100,volume))) }
+        queue.async {
+            if self.audioMuted != muted || volume==0 { self.monitor.reset() }
+            self.audioEnabled=enabled; self.audioMuted=muted; self.audioVolume=Int32(max(0,min(100,volume)))
+        }
     }
     func receiveAudio(_ pcm: Data) {
         // Backpressure bounds audio: the reader waits instead of growing a queue.
         queue.sync {
             guard active,audioEnabled,let sender=sender else { return }
             lastAudio=ProcessInfo.processInfo.systemUptime
+            monitor.enqueue(pcm,volume:Int(audioVolume),muted:audioMuted)
             pcm.withUnsafeBytes { bytes in
                 _=sto_send_pcm16(sender,bytes.bindMemory(to:UInt8.self).baseAddress,Int32(pcm.count),audioVolume,audioMuted ? 1 : 0,Int64(lastAudio*10_000_000))
             }
@@ -109,6 +116,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
     func stream(_ stream: SCStream,didStopWithError error: Error) { onFailure?("視窗擷取已停止，請重新開始此輸入。") }
     func stop() async {
+        monitor.setEnabled(false)
         let capture=stream; stream=nil
         try? await capture?.stopCapture()
         await withCheckedContinuation { continuation in

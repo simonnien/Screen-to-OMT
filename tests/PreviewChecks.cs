@@ -10,6 +10,16 @@ static class PreviewChecks {
         catch(Exception error) { Console.Error.WriteLine(error.Message); return 1; }
     }
     static void Run() {
+        var previewRow=new InputRow(0); bool monitoring=false; int changes=0;
+        previewRow.MonitorChanged=delegate(bool value) { monitoring=value; changes++; };
+        previewRow.InspectImage(); Application.DoEvents();
+        if(!monitoring || previewRow.Monitor==null || !previewRow.Monitor.Checked) throw new Exception("Opening preview did not enable monitoring");
+        previewRow.Monitor.Checked=false;
+        if(monitoring) throw new Exception("Preview monitor switch did not stop monitoring");
+        previewRow.Monitor.Checked=true; previewRow.Viewer.Close(); Application.DoEvents();
+        if(monitoring || previewRow.Viewer!=null || changes!=4) throw new Exception("Closing preview did not stop monitoring");
+        previewRow.Panel.Dispose();
+        Console.WriteLine("PASS: opening, toggling and closing enlarged preview routes monitor state");
         using(var form=new ScreenToOmt()) {
             var flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var inputs=(InputChannel[])typeof(ScreenToOmt).GetField("inputs",flags).GetValue(form);

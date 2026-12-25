@@ -7,6 +7,60 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
+interface IPreviewPlayback : IDisposable { void Push(float[] planar); }
+
+// GStreamer queues are bounded so an unavailable/slow output cannot accumulate old audio.
+sealed class GstPreviewPlayback : IPreviewPlayback {
+    IntPtr pipeline,source,bus;
+    public GstPreviewPlayback(string sink="wasapi2sink low-latency=true sync=false") {
+        try {
+            Native.gst_init(IntPtr.Zero,IntPtr.Zero); IntPtr error;
+            pipeline=Native.gst_parse_launch("appsrc name=monitor is-live=true format=time do-timestamp=true max-buffers=4 max-bytes=0 max-time=0 leaky-type=downstream caps=\"audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved\" ! queue max-size-buffers=4 max-size-bytes=0 max-size-time=100000000 leaky=downstream ! audioconvert ! audioresample ! "+sink,out error);
+            if(error!=IntPtr.Zero) { Native.g_error_free(error); throw new IOException("無法建立監聽播放器。"); }
+            if(pipeline==IntPtr.Zero) throw new IOException("無法建立監聽播放器。");
+            source=Native.gst_bin_get_by_name(pipeline,"monitor"); bus=Native.gst_element_get_bus(pipeline);
+            if(source==IntPtr.Zero || Native.gst_element_set_state(pipeline,4)==0) throw new IOException("無法開啟電腦音效裝置。");
+        } catch { Dispose(); throw; }
+    }
+    public void Push(float[] planar) {
+        if(planar.Length==0 || planar.Length%2!=0 || planar.Length>9600) throw new ArgumentException("Invalid preview PCM");
+        IntPtr message=Native.gst_bus_timed_pop_filtered(bus,0,2);
+        if(message!=IntPtr.Zero) { Native.gst_mini_object_unref(message); throw new IOException("無法播放監聽聲音；請檢查電腦音效裝置，再重新勾選監聽。"); }
+        var interleaved=new float[planar.Length]; int samples=planar.Length/2;
+        for(int n=0;n<samples;n++) { interleaved[n*2]=planar[n]; interleaved[n*2+1]=planar[samples+n]; }
+        var bytes=new byte[planar.Length*4]; Buffer.BlockCopy(interleaved,0,bytes,0,bytes.Length);
+        IntPtr buffer=Native.gst_buffer_new_allocate(IntPtr.Zero,(UIntPtr)bytes.Length,IntPtr.Zero);
+        if(buffer==IntPtr.Zero) throw new IOException("監聽緩衝區配置失敗。");
+        Native.gst_buffer_fill(buffer,UIntPtr.Zero,bytes,(UIntPtr)bytes.Length);
+        if(Native.gst_app_src_push_buffer(source,buffer)<0) throw new IOException("監聽播放器已停止。");
+    }
+    public void Dispose() {
+        if(pipeline!=IntPtr.Zero) Native.gst_element_set_state(pipeline,1);
+        if(source!=IntPtr.Zero) { Native.gst_object_unref(source); source=IntPtr.Zero; }
+        if(bus!=IntPtr.Zero) { Native.gst_object_unref(bus); bus=IntPtr.Zero; }
+        if(pipeline!=IntPtr.Zero) { Native.gst_object_unref(pipeline); pipeline=IntPtr.Zero; }
+    }
+}
+
+sealed class PreviewAudio : IDisposable {
+    readonly Func<IPreviewPlayback> factory;
+    IPreviewPlayback player;
+    bool enabled,failed;
+    public string Error;
+    public PreviewAudio(Func<IPreviewPlayback> factory=null) { this.factory=factory??(()=>new GstPreviewPlayback()); }
+    public void SetEnabled(bool value) {
+        if(enabled==value) return;
+        enabled=value; Reset(); failed=false; Error=null;
+    }
+    public void Push(float[] samples) {
+        if(!enabled || failed) return;
+        try { if(player==null) player=factory(); player.Push(samples); }
+        catch(Exception) { Reset(); failed=true; Error="無法播放監聽聲音；請檢查電腦音效裝置，再重新勾選監聽。"; }
+    }
+    public void Reset() { if(player!=null) { player.Dispose(); player=null; } }
+    public void Dispose() { enabled=false; Reset(); }
+}
+
 // Each source supplies stereo S16LE at 48 kHz. Gain is applied only to this OMT sender.
 static class AudioPcm {
     public const int Rate=48000, Channels=2;
