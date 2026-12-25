@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -7,6 +7,7 @@ using System.Net;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -59,6 +60,83 @@ static class AirPlayPorts {
     }
 }
 
+// Local-only transports carry dimensions with every format change. Never infer
+// source geometry from black pixels: a black slide is valid image content.
+sealed class SourceFrames {
+    readonly Stream stream;
+    readonly int limit;
+    readonly bool gdp;
+    int width,height;
+    public SourceFrames(Stream input,int maximumEdge,bool useGdp) { stream=input; limit=maximumEdge; gdp=useGdp; }
+    internal static bool ReadAll(Stream input,byte[] buffer) {
+        int used=0;
+        while(used<buffer.Length) {
+            int n=input.Read(buffer,used,buffer.Length-used);
+            if(n==0) { if(used!=0) throw new EndOfStreamException("Incomplete video packet"); return false; }
+            used+=n;
+        }
+        return true;
+    }
+    void CheckSize(int w,int h) {
+        if(w<2 || h<2 || w>limit || h>limit || (w&1)!=0) throw new InvalidDataException("Invalid video dimensions");
+    }
+    static int Big(byte[] b,int offset,int count) {
+        long value=0; for(int i=0;i<count;i++) value=(value<<8)|b[offset+i];
+        if(value>int.MaxValue) throw new InvalidDataException("Video packet too large");
+        return (int)value;
+    }
+    static int CapsInt(string caps,string key) {
+        var match=Regex.Match(caps,@"(?:^|,\s*)"+key+@"=\(int\)([0-9]+)(?:,|$)");
+        int value;
+        if(!match.Success || !int.TryParse(match.Groups[1].Value,out value)) throw new InvalidDataException("Missing video "+key);
+        return value;
+    }
+    public bool Read(ref byte[] data,out int w,out int h) {
+        w=width; h=height;
+        if(!gdp) {
+            var header=new byte[16]; if(!ReadAll(stream,header)) return false;
+            if(Encoding.ASCII.GetString(header,0,4)!="STO1") throw new InvalidDataException("Unknown video protocol");
+            w=BitConverter.ToInt32(header,4); h=BitConverter.ToInt32(header,8); CheckSize(w,h);
+            if(BitConverter.ToInt32(header,12)!=w*h*2) throw new InvalidDataException("Invalid video length");
+            if(data==null || data.Length!=w*h*2) data=new byte[w*h*2];
+            if(!ReadAll(stream,data)) throw new EndOfStreamException("Missing video payload");
+            return true;
+        }
+        var packet=new byte[62];
+        while(ReadAll(stream,packet)) {
+            // gdppay is configured without CRC. Reject unexpected versions or
+            // flags instead of interpreting arbitrary bytes as dimensions.
+            if(packet[0]!=1 || packet[1]!=0 || packet[2]!=0) throw new InvalidDataException("Unsupported GDP header");
+            int type=Big(packet,4,2),length=Big(packet,6,4);
+            if(type==1) {
+                CheckSize(width,height); w=width; h=height;
+                int stride=(w*2+3)&~3;
+                if(length!=stride*h) throw new InvalidDataException("Invalid GDP video length");
+                if(data==null || data.Length!=w*h*2) data=new byte[w*h*2];
+                if(stride==w*2) {
+                    if(!ReadAll(stream,data)) throw new EndOfStreamException("Missing GDP frame");
+                } else {
+                    var row=new byte[stride];
+                    for(int y=0;y<h;y++) {
+                        if(!ReadAll(stream,row)) throw new EndOfStreamException("Incomplete GDP row");
+                        Buffer.BlockCopy(row,0,data,y*w*2,w*2);
+                    }
+                }
+                return true;
+            }
+            if(length<0 || length>65536 || (type!=2 && type<64)) throw new InvalidDataException("Invalid GDP metadata");
+            var payload=new byte[length]; if(!ReadAll(stream,payload)) throw new EndOfStreamException("Missing GDP metadata");
+            if(type==2) {
+                string caps=Encoding.UTF8.GetString(payload).TrimEnd('\0');
+                if(!caps.StartsWith("video/x-raw,") || !Regex.IsMatch(caps,@"format=\(string\)UYVY(?:,|$)") ||
+                    !Regex.IsMatch(caps,@"pixel-aspect-ratio=\(fraction\)1/1(?:,|$)")) throw new InvalidDataException("Unsupported GDP caps");
+                width=CapsInt(caps,"width"); height=CapsInt(caps,"height"); CheckSize(width,height);
+            }
+        }
+        return false;
+    }
+}
+
 sealed class OmtOutput : IDisposable {
     [DllImport("libomt",EntryPoint="omt_send_create",CallingConvention=CallingConvention.Cdecl)]
     static extern IntPtr CreateUtf8(byte[] name,int quality);
@@ -96,7 +174,10 @@ sealed class OmtOutput : IDisposable {
 
 sealed class InputChannel {
     public readonly int Index;
-    public readonly int Width,Height,Fps;
+    public int Width { get; private set; }
+    public int Height { get; private set; }
+    public readonly int Fps,MaximumEdge;
+    public readonly bool FollowAspect;
     public readonly string Name,PipeName;
     public readonly object FrameLock=new object();
     public byte[] Latest=Video.Black(Video.Width);
@@ -158,7 +239,7 @@ sealed class InputChannel {
     NamedPipeServerStream pipe;
     Task reader,blackPump;
     readonly object outputLock=new object();
-    readonly byte[] black;
+    byte[] black;
     int measuredFps=60;
     double rateStart=-1;
     int rateFrames;
@@ -169,24 +250,27 @@ sealed class InputChannel {
     readonly object logLock=new object();
     readonly string password;
     readonly bool customName;
-    public InputChannel(string directory,int index,string secret,string displayName=null,int width=1280,int height=720,int fps=60,bool smartView=false) {
+    public InputChannel(string directory,int index,string secret,string displayName=null,int width=1280,int height=720,int fps=60,bool smartView=false,bool followAspect=false) {
         if(!((width==960 && height==540) || (width==1280 && height==720) || (width==1920 && height==1080)) || (fps!=0 && fps!=30 && fps!=60)) throw new ArgumentException("Unsupported video format");
-        Width=width; Height=height; Fps=fps; Latest=Video.Black(width,height); black=Video.Black(width,height);
+        MaximumEdge=width; FollowAspect=followAspect; Width=width; Height=height; Fps=fps; Latest=Video.Black(width,height); black=Video.Black(width,height);
         root=directory; Index=index; customName=displayName!=null; Name=displayName??(index==0?"Screen Input 1":"Screen Input 2"); password=secret;
         UseSmartView=smartView;
         PipeName=(smartView?"LOCAL\\":"")+"WirelessScreenVideo-"+Process.GetCurrentProcess().Id+"-"+index+"-"+Guid.NewGuid().ToString("N");
     }
     public string Sink() {
-        return "videoconvert ! videoscale add-borders=true ! video/x-raw,format=UYVY,width="+Width+",height="+Height+",pixel-aspect-ratio=1/1 ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! filesink location=//./pipe/"+PipeName+" buffer-mode=unbuffered sync=false";
+        string caps=FollowAspect?"width=(int)[2,"+MaximumEdge+",2],height=(int)[2,"+MaximumEdge+"]":"width="+Width+",height="+Height;
+        return "videoconvert ! videoscale add-borders="+(FollowAspect?"false":"true")+" ! video/x-raw,format=UYVY,"+caps+",pixel-aspect-ratio=1/1 ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! "+(FollowAspect?"gdppay crc-header=false crc-payload=false ! ":"")+"filesink location=//./pipe/"+PipeName+" buffer-mode=unbuffered sync=false";
     }
     public void Start(bool engine,IntPtr job) {
+        if(engine && FollowAspect && !UseSmartView && CaptureHwnd==IntPtr.Zero && !File.Exists(Path.Combine(root,"vendor","uxplay","lib","gstreamer-1.0","libgstgdp.dll")))
+            throw new IOException("跟隨裝置比例需要 GDP 元件，請使用新版完整資料夾，或先選固定 16:9。");
         if(engine && UseSmartView) SmartView=new SmartViewSession(this,root);
         Output=new OmtOutput(customName?Name:(Index==0?"Screen Input 1":"Screen Input 2")); Running=true; reader=Task.Run((Action)ReadLoop);
         blackPump=Task.Run(async delegate {
             while(Running) {
                 lock(outputLock) {
                     bool disconnected; lock(FrameLock) disconnected=LastFrameTime<0;
-                    if(Running && disconnected && Output!=null) Output.Send(black,Width,Height,OutputFps);
+                    if(Running && Output!=null) { lock(FrameLock) { if(disconnected) Output.Send(black,Width,Height,OutputFps); else if(Video.Clock.Elapsed.TotalSeconds-LastFrameTime>.15) Output.Send(Latest,Width,Height,OutputFps); } }
                     if(Running && AudioEnabled && Output!=null && Video.Clock.Elapsed.TotalSeconds-lastAudio>.15) Output.SendAudio(silence);
                 }
                 await Task.Delay(100);
@@ -221,7 +305,7 @@ sealed class InputChannel {
     public void StartCapture(IntPtr job) {
         var info=new ProcessStartInfo(Path.Combine(root,"vendor","capture-python","python.exe")) {
             UseShellExecute=false, WorkingDirectory=root, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true,
-            Arguments="\""+Path.Combine(root,"src","capture_smartview.py")+"\" --hwnd "+CaptureHwnd.ToInt64()+" --pipe "+PipeName+" --width "+Width+" --height "+Height+" --fps "+Fps };
+            Arguments="\""+Path.Combine(root,"src","capture_smartview.py")+"\" --hwnd "+CaptureHwnd.ToInt64()+" --pipe "+PipeName+" --width "+Width+" --height "+Height+" --fps "+Fps+(FollowAspect?" --follow-aspect":"") };
         var child=new Process { StartInfo=info };
         child.OutputDataReceived+=delegate(object s,DataReceivedEventArgs e) { Log(e.Data); };
         child.ErrorDataReceived+=delegate(object s,DataReceivedEventArgs e) { Log(e.Data); };
@@ -249,14 +333,13 @@ sealed class InputChannel {
                     while(Running && !connection.AsyncWaitHandle.WaitOne(100)) {}
                     if(!Running) break;
                     current.EndWaitForConnection(connection);
+                    var framed=FollowAspect?new SourceFrames(current,MaximumEdge,CaptureHwnd==IntPtr.Zero && !UseSmartView):null;
                     while(Running) {
-                        int used=0;
-                        while(used<scratch.Length && Running) {
-                            int n=current.Read(scratch,used,scratch.Length-used);
-                            if(n==0) break;
-                            used+=n;
-                        }
-                        if(used!=scratch.Length || !Running) break;
+                        int frameWidth=Width,frameHeight=Height;
+                        if(framed!=null) {
+                            if(!framed.Read(ref scratch,out frameWidth,out frameHeight)) break;
+                        } else if(!SourceFrames.ReadAll(current,scratch)) break;
+                        if(!Running) break;
                         lock(outputLock) {
                             if(Fps==0) {
                                 double now=Video.Clock.Elapsed.TotalSeconds;
@@ -269,8 +352,9 @@ sealed class InputChannel {
                                     }
                                 }
                             }
-                            Output.Send(scratch,Width,Height,OutputFps);
                             lock(FrameLock) {
+                                if(Width!=frameWidth || Height!=frameHeight) { Width=frameWidth; Height=frameHeight; black=Video.Black(Width,Height); }
+                                Output.Send(scratch,Width,Height,OutputFps);
                                 var old=Latest; Latest=scratch; scratch=old; LastFrameTime=Video.Clock.Elapsed.TotalSeconds;
                             }
                         }

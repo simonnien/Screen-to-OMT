@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
@@ -6,24 +6,26 @@ using System.Threading.Tasks;
 sealed class ScrcpySession {
     readonly string executable,serial;
     readonly int width,height,fps;
+    readonly bool followAspect;
     Process process;
-    public ScrcpySession(string root,string device,int outputWidth,int outputHeight,int rate) {
+    public ScrcpySession(string root,string device,int outputWidth,int outputHeight,int rate,bool autoAspect=false) {
+        followAspect=autoAspect;
         AdbClient.ValidateSerial(device);
         executable=Path.Combine(root,"vendor","scrcpy","scrcpy.exe"); serial=device; width=outputWidth; height=outputHeight; fps=rate;
     }
-    internal static string Arguments(string serial,string title,int width,int height,int fps) {
+    internal static string Arguments(string serial,string title,int width,int height,int fps,bool followAspect=false) {
         AdbClient.ValidateSerial(serial);
         if(!System.Text.RegularExpressions.Regex.IsMatch(title,@"\AWSO-[a-f0-9]{32}\z") ||
             !((width==960 && height==540)||(width==1280 && height==720)||(width==1920 && height==1080)) || (fps!=0 && fps!=30 && fps!=60))
             throw new ArgumentException("Invalid scrcpy capture settings");
-        return "--serial="+serial+" --window-title="+title+" --window-borderless --window-width="+width+" --window-height="+height+
+        return "--serial="+serial+" --window-title="+title+" --window-borderless"+(followAspect?"":" --window-width="+width+" --window-height="+height)+
             " --max-size="+width+" --video-codec=h264 --video-bit-rate=12M --no-audio --no-control"+(fps==0?"":" --max-fps="+fps);
     }
     public bool HasExited { get { try { return process==null || process.HasExited; } catch(InvalidOperationException) { return true; } } }
     public async Task<IntPtr> Start(IntPtr job) {
         if(!File.Exists(executable)) throw new IOException("缺少 scrcpy 元件，請放入 vendor/scrcpy。");
         string title="WSO-"+Guid.NewGuid().ToString("N");
-        process=new Process { StartInfo=new ProcessStartInfo(executable,Arguments(serial,title,width,height,fps)) {
+        process=new Process { StartInfo=new ProcessStartInfo(executable,Arguments(serial,title,width,height,fps,followAspect)) {
             WorkingDirectory=Path.GetDirectoryName(executable),UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardOutput=true,RedirectStandardError=true } };
         process.StartInfo.EnvironmentVariables["ADB"]=Path.Combine(Path.GetDirectoryName(executable),"adb.exe");

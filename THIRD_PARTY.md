@@ -7,6 +7,7 @@ This project uses the following external components at runtime. Their original a
 | UxPlay | https://github.com/FDH2/UxPlay |
 | uxplay-windows | https://github.com/leapbtw/uxplay-windows |
 | GStreamer | https://gstreamer.freedesktop.org/ |
+| GStreamer GDP (LGPL-2.1-or-later) | https://gitlab.freedesktop.org/gstreamer/gstreamer/-/tree/1.28.1/subprojects/gst-plugins-bad/gst/gdp — [license](docs/GSTREAMER-GDP-LICENSE.txt), [pinned binary and source](docs/DEPENDENCIES.md) |
 | Open Media Transport | https://github.com/openmediatransport |
 | Python | https://www.python.org/ |
 | windows-capture | https://pypi.org/project/windows-capture/ |

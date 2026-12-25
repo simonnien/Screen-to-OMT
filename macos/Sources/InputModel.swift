@@ -9,6 +9,7 @@ final class InputModel: ObservableObject, Identifiable {
     private let paths=RuntimePaths()
     @Published var name: String { didSet{save()} }
     @Published var network: Bool { didSet{serial=""; devices=[]; save()} }
+    @Published var followAspect: Bool { didSet{save()} }
     @Published var quality: Int { didSet{save()} }
     @Published var fps: Int { didSet{save()} }
     @Published var audioEnabled: Bool { didSet{save()} }
@@ -36,6 +37,7 @@ final class InputModel: ObservableObject, Identifiable {
         id=index; let defaults=UserDefaults.standard,prefix="input.\(index)."
         name=defaults.string(forKey:prefix+"name") ?? "Screen Input \(index+1)"
         network=defaults.bool(forKey:prefix+"network")
+        followAspect=defaults.bool(forKey:prefix+"followAspect")
         let storedQuality=defaults.object(forKey:prefix+"quality") as? Int ?? 1
         quality=(0...2).contains(storedQuality) ? storedQuality : 1
         let storedFPS=defaults.object(forKey:prefix+"fps") as? Int ?? 60
@@ -47,7 +49,7 @@ final class InputModel: ObservableObject, Identifiable {
     private func save() {
         let prefix="input.\(id).",defaults=UserDefaults.standard
         defaults.set(name,forKey:prefix+"name"); defaults.set(network,forKey:prefix+"network")
-        defaults.set(quality,forKey:prefix+"quality"); defaults.set(fps,forKey:prefix+"fps")
+        defaults.set(followAspect,forKey:prefix+"followAspect"); defaults.set(quality,forKey:prefix+"quality"); defaults.set(fps,forKey:prefix+"fps")
         defaults.set(audioEnabled,forKey:prefix+"audioEnabled"); defaults.set(muted,forKey:prefix+"muted"); defaults.set(volume,forKey:prefix+"volume")
     }
     private func updateAudio() {
@@ -80,7 +82,7 @@ final class InputModel: ObservableObject, Identifiable {
             let width=[960,1280,1920][quality],height=[540,720,1080][quality]
             let title="STO-"+UUID().uuidString
             let child=Process(); child.executableURL=paths.scrcpy
-            child.arguments=try scrcpyArguments(serial:serial,title:title,width:width,height:height,fps:fps)
+            child.arguments=try scrcpyArguments(serial:serial,title:title,width:width,height:height,fps:fps,followAspect:followAspect)
             var environment=ProcessInfo.processInfo.environment
             environment["ADB"]=paths.adb.path; environment["SCRCPY_SERVER_PATH"]=paths.server.path
             child.environment=environment; child.currentDirectoryURL=paths.directory
@@ -88,7 +90,7 @@ final class InputModel: ObservableObject, Identifiable {
             process=child; status="正在開啟手機畫面…"; try child.run()
             let window=try await findScrcpyWindow(process:child,title:title,isCurrent:{self.generation==token})
             guard generation==token else { return false }
-            let receiver=WindowCapture(width:width,height:height,fps:fps); capture=receiver
+            let receiver=WindowCapture(width:width,height:height,fps:fps,followAspect:followAspect); capture=receiver
             receiver.onPreview={ [weak self] image in Task { @MainActor in
                 guard let self=self,self.generation==token else { return }
                 self.preview=NSImage(cgImage:image,size:NSSize(width:image.width,height:image.height))

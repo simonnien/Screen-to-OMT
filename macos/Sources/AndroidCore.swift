@@ -131,12 +131,13 @@ struct AndroidClient {
     }
 }
 
-func scrcpyArguments(serial: String,title: String,width: Int,height: Int,fps: Int) throws -> [String] {
+func scrcpyArguments(serial: String,title: String,width: Int,height: Int,fps: Int,followAspect: Bool=false) throws -> [String] {
     let device=try InputValidation.serial(serial)
     guard [(960,540),(1280,720),(1920,1080)].contains(where:{$0.0==width && $0.1==height}),[0,30,60].contains(fps) else {
         throw InputFailure.message("不支援的畫質／幀率設定。")
     }
     var args=["--serial=\(device)","--window-title=\(title)","--window-borderless","--window-width=\(width)","--window-height=\(height)","--max-size=\(width)","--video-codec=h264","--video-bit-rate=12M","--no-audio","--no-control"]
+    if followAspect { args.removeAll { $0.hasPrefix("--window-width=") || $0.hasPrefix("--window-height=") } }
     if fps>0 { args.append("--max-fps=\(fps)") }
     return args
 }

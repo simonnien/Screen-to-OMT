@@ -68,6 +68,7 @@ import AppKit
                     }.disabled(input.isBusy || input.isRunning || model.allBusy)
                     Text(input.network ? "手機需開啟無線偵錯；首次先配對再連線。" : "手機需開啟 USB 偵錯，連線後在手機允許授權。").font(.caption).foregroundColor(.secondary)
                     HStack {
+                        Picker("比例",selection:$input.followAspect) { Text("固定 16:9").tag(false);Text("跟隨裝置（預覽與 OMT）").tag(true) }
                         Picker("畫質",selection:$input.quality) { Text("540p").tag(0);Text("720p").tag(1);Text("1080p").tag(2) }
                         Picker("幀率",selection:$input.fps) { Text("30 fps").tag(30);Text("60 fps").tag(60);Text("最大（依來源）").tag(0) }
                     }.disabled(input.isBusy || input.isRunning || model.allBusy)

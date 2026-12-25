@@ -39,7 +39,7 @@ sealed class PreviewWindow : Form {
 }
 
 sealed class InputRow {
-    public readonly GroupBox Panel=new GroupBox {Width=1010,Height=320,Margin=new Padding(0,0,0,8)};
+    public readonly GroupBox Panel=new GroupBox {Width=1010,Height=355,Margin=new Padding(0,0,0,8)};
     public readonly TextBox Name=new TextBox {Left=75,Top=25,Width=260,MaxLength=40};
     public readonly ComboBox Type=new ComboBox {Left=400,Top=23,Width=220,DropDownStyle=ComboBoxStyle.DropDownList};
     public readonly ComboBox Method=new ComboBox {Left=75,Top=65,Width=215,DropDownStyle=ComboBoxStyle.DropDownList};
@@ -50,12 +50,13 @@ sealed class InputRow {
     public readonly Button Refresh=new Button {Left=540,Top=103,Width=90,Height=30,Text="更新清單"};
     public readonly Button Network=new Button {Left=305,Top=65,Width=115,Height=30,Text="網路配對"};
     public int SourceRequest;
-    public readonly Button Start=new Button {Left=20,Top=270,Width=100,Height=32,Text="開始"};
-    public readonly Button Stop=new Button {Left=130,Top=270,Width=100,Height=32,Text="停止",Enabled=false};
-    public readonly Button Inspect=new Button {Left=240,Top=270,Width=110,Height=32,Text="放大預覽"};
-    public readonly Label Status=new Label {Left=365,Top=272,Width=275,Height=43,Text="尚未開始"};
+    public readonly Button Start=new Button {Left=20,Top=308,Width=100,Height=32,Text="開始"};
+    public readonly Button Stop=new Button {Left=130,Top=308,Width=100,Height=32,Text="停止",Enabled=false};
+    public readonly Button Inspect=new Button {Left=240,Top=308,Width=110,Height=32,Text="放大預覽"};
+    public readonly Label Status=new Label {Left=365,Top=310,Width=275,Height=43,Text="尚未開始"};
     public readonly PictureBox Preview=new PictureBox {Left=670,Top=26,Width=320,Height=180,BackColor=Color.Black,SizeMode=PictureBoxSizeMode.Zoom};
     public readonly Label WindowLabel=new Label {Left=20,Top=109,Width=55,Text="視窗"};
+    public readonly ComboBox Aspect=new ComboBox {Left=70,Top=258,Width=285,DropDownStyle=ComboBoxStyle.DropDownList};
     public readonly ComboBox Quality=new ComboBox {Left=70,Top=163,Width=140,DropDownStyle=ComboBoxStyle.DropDownList};
     public readonly ComboBox Rate=new ComboBox {Left=265,Top=163,Width=125,DropDownStyle=ComboBoxStyle.DropDownList};
     public readonly ComboBox PreviewQuality=new ComboBox {Left=455,Top=163,Width=175,DropDownStyle=ComboBoxStyle.DropDownList};
@@ -77,9 +78,12 @@ sealed class InputRow {
     public InputChannel PreviewSource;
     public byte[] PreviewSnapshot,PreviewPixels;
     public InputRow(int index) {
-        Quality.Items.AddRange(new object[]{"540p（省資源）","720p（標準）","1080p（清晰）"}); Quality.SelectedIndex=1;
+        Aspect.Items.AddRange(new object[]{"固定 16:9","跟隨裝置（預覽與 OMT）"}); Aspect.SelectedIndex=0;
+        Panel.Controls.AddRange(new Control[]{new Label{Left=20,Top=262,Width=50,Text="比例"},Aspect});
+        Quality.DropDownWidth=270;
+        Quality.Items.AddRange(new object[]{"540p／長邊 960","720p／長邊 1280","1080p／長邊 1920"}); Quality.SelectedIndex=1;
         Rate.Items.AddRange(new object[]{"30 fps","60 fps","最大（依來源）"}); Rate.SelectedIndex=1;
-        PreviewQuality.Items.AddRange(new object[]{"省資源（320×180）","自動（放大用原畫質）","原畫質"}); PreviewQuality.SelectedIndex=1;
+        PreviewQuality.Items.AddRange(new object[]{"省資源（長邊 320）","自動（放大用原畫質）","原畫質"}); PreviewQuality.SelectedIndex=1;
         Panel.Controls.AddRange(new Control[]{new Label{Left=20,Top=167,Width=50,Text="輸出"},Quality,
             new Label{Left=220,Top=167,Width=45,Text="幀率"},Rate,new Label{Left=400,Top=167,Width=50,Text="預覽"},PreviewQuality});
         Panel.Controls.AddRange(new Control[]{AudioEnabled,Muted,new Label{Left=220,Top=210,Width=50,Text="音量"},Volume,VolumeLabel,AudioStatus});
@@ -90,7 +94,20 @@ sealed class InputRow {
             new Label{Left=350,Top=28,Width=50,Text="裝置"},Type,Method,WindowLabel,Window,Refresh,
             UsePassword,Password,Help,Network,Start,Stop,Inspect,Status,Preview});
     }
+    double viewerAspect;
+    void FitViewer(Image image) {
+        if(Aspect.SelectedIndex!=1 || image==null || Viewer==null || Viewer.IsFullscreen || Viewer.WindowState!=FormWindowState.Normal) return;
+        double ratio=(double)image.Width/image.Height;
+        if(Math.Abs(ratio-viewerAspect)<.005) return;
+        viewerAspect=ratio;
+        var area=Screen.FromControl(Viewer).WorkingArea;
+        int h=Math.Min(720,Math.Max(200,area.Height-180)),w=(int)(h*ratio);
+        if(w>area.Width-80) { w=area.Width-80; h=(int)(w/ratio); }
+        Viewer.ClientSize=new Size(w,h+60);
+        Viewer.Location=new Point(Math.Max(area.Left,Math.Min(Viewer.Left,area.Right-Viewer.Width)),Math.Max(area.Top,Math.Min(Viewer.Top,area.Bottom-Viewer.Height)));
+    }
     public void SetImage(Bitmap image) {
+        FitViewer(image);
         Image old=Preview.Image; Preview.Image=image; if(old!=null) old.Dispose();
         if(LargePreview!=null && !LargePreview.IsDisposed) {
             old=LargePreview.Image; LargePreview.Image=image==null?null:(Image)image.Clone(); if(old!=null) old.Dispose();
@@ -107,11 +124,11 @@ sealed class InputRow {
         MonitorStatus=new Label {AutoSize=true,MaximumSize=new Size(680,40),Text="請先勾選此路「傳送聲音」並開始輸入。"};
         FullscreenButton=new Button {Text="全螢幕（F11）",AutoSize=true,Height=30};
         FullscreenButton.Click+=delegate { Viewer.ToggleFullscreen(); };
-        Viewer.FullscreenChanged=delegate { FullscreenButton.Text=Viewer.IsFullscreen?"退出全螢幕（Esc）":"全螢幕（F11）"; };
+        Viewer.FullscreenChanged=delegate { FullscreenButton.Text=Viewer.IsFullscreen?"退出全螢幕（Esc）":"全螢幕（F11）"; FitViewer(Preview.Image); };
         audioBar.Controls.Add(FullscreenButton); audioBar.Controls.Add(Monitor); audioBar.Controls.Add(MonitorStatus); Viewer.Controls.Add(audioBar);
         Monitor.CheckedChanged+=delegate { if(MonitorChanged!=null) MonitorChanged(Monitor.Checked); };
         Viewer.FormClosed+=delegate { if(MonitorChanged!=null) MonitorChanged(false); if(LargePreview.Image!=null) LargePreview.Image.Dispose(); LargePreview=null; Viewer=null; Monitor=null; MonitorStatus=null; FullscreenButton=null; };
-        Viewer.Show();
+        viewerAspect=0; Viewer.Show(); FitViewer(Preview.Image);
         if(MonitorChanged!=null) MonitorChanged(true);
     }
 }
@@ -181,6 +198,7 @@ sealed class ScreenToOmt : Form {
             row.Method.SelectedIndexChanged+=delegate { UpdateRows(); RefreshWindows(index); SavePreferences(); };
             row.UsePassword.CheckedChanged+=delegate { UpdateRows(); SavePreferences(); };
             row.Name.Leave+=delegate { SavePreferences(); };
+            row.Aspect.SelectedIndexChanged+=delegate { SavePreferences(); };
             row.Quality.SelectedIndexChanged+=delegate { SavePreferences(); };
             row.Rate.SelectedIndexChanged+=delegate { SavePreferences(); };
             row.PreviewQuality.SelectedIndexChanged+=delegate { SavePreferences(); };
@@ -226,7 +244,7 @@ sealed class ScreenToOmt : Form {
             row.Panel.Visible=i<count;
             bool apple=row.Type.SelectedIndex==0, editable=inputs[i]==null && !AnyBusy() && !allBusy;
             row.AudioEnabled.Enabled=editable; row.Muted.Enabled=row.Volume.Enabled=row.AudioEnabled.Checked;
-            row.Name.Enabled=row.Type.Enabled=row.Quality.Enabled=row.Rate.Enabled=editable;
+            row.Name.Enabled=row.Type.Enabled=row.Quality.Enabled=row.Rate.Enabled=row.Aspect.Enabled=editable;
             row.UsePassword.Visible=row.Password.Visible=apple;
             row.Method.Visible=row.Window.Visible=row.Refresh.Visible=row.WindowLabel.Visible=!apple;
             bool direct=!apple && row.Type.SelectedIndex==1 && row.Method.SelectedIndex==2;
@@ -319,11 +337,11 @@ sealed class ScreenToOmt : Form {
             EnsureSession();
             if(engines && apple && receiverSettings==null) receiverSettings=new ReceiverArgumentsLease(root);
             int[] widths={960,1280,1920},heights={540,720,1080};
-            channel=new InputChannel(root,index,secret,name,widths[row.Quality.SelectedIndex],heights[row.Quality.SelectedIndex],row.Rate.SelectedIndex==0?30:row.Rate.SelectedIndex==1?60:0,direct);
+            channel=new InputChannel(root,index,secret,name,widths[row.Quality.SelectedIndex],heights[row.Quality.SelectedIndex],row.Rate.SelectedIndex==0?30:row.Rate.SelectedIndex==1?60:0,direct,row.Aspect.SelectedIndex==1);
             channel.AudioEnabled=row.AudioEnabled.Checked; channel.SetAudio(row.Volume.Value,row.Muted.Checked);
             if(scrcpy) {
                 channel.ScrcpySerial=device.Serial;
-                channel.Scrcpy=new ScrcpySession(root,device.Serial,channel.Width,channel.Height,channel.Fps);
+                channel.Scrcpy=new ScrcpySession(root,device.Serial,channel.Width,channel.Height,channel.Fps,channel.FollowAspect);
                 row.Status.Text="正在開啟手機畫面…";
                 channel.CaptureHwnd=await channel.Scrcpy.Start(job);
             } else if(!apple && !direct) channel.CaptureHwnd=selected.Handle;
@@ -370,17 +388,21 @@ sealed class ScreenToOmt : Form {
     }
     static int Clip(int value) { return value<0?0:value>255?255:value; }
     static Bitmap PreviewBitmap(InputChannel input,bool fullSize,int previewQuality,byte[] snapshot,byte[] pixels) {
-        int width=previewQuality==2 || (previewQuality==1 && fullSize)?input.Width:previewQuality==0?320:640;
-        int height=width*input.Height/input.Width;
-
+        int sourceWidth,sourceHeight;
         lock(input.FrameLock) {
             if(input.LastFrameTime<0) return null;
+            sourceWidth=input.Width; sourceHeight=input.Height;
+            if(snapshot==null || snapshot.Length!=input.Latest.Length) snapshot=new byte[input.Latest.Length];
             Buffer.BlockCopy(input.Latest,0,snapshot,0,snapshot.Length);
         }
+        int edge=previewQuality==2 || (previewQuality==1 && fullSize)?Math.Max(sourceWidth,sourceHeight):previewQuality==0?320:640;
+        int width=Math.Max(1,sourceWidth*edge/Math.Max(sourceWidth,sourceHeight));
+        int height=Math.Max(1,sourceHeight*edge/Math.Max(sourceWidth,sourceHeight));
+        if(pixels==null || pixels.Length!=width*height*3) pixels=new byte[width*height*3];
         // Convert outside the receiver lock so a detailed preview cannot block incoming frames.
         for(int y=0;y<height;y++) for(int x=0;x<width;x++) {
-                int sx=x*input.Width/width;
-                int source=((y*input.Height/height)*input.Width+(sx & ~1))*2, dest=(y*width+x)*3;
+                int sx=x*sourceWidth/width;
+                int source=((y*sourceHeight/height)*sourceWidth+(sx & ~1))*2, dest=(y*width+x)*3;
                 int u=snapshot[source]-128, v=snapshot[source+2]-128;
                 int c=snapshot[source+((sx & 1)==0?1:3)]-16;
                 pixels[dest]=(byte)Clip((298*c+541*u+128)>>8);
@@ -389,7 +411,7 @@ sealed class ScreenToOmt : Form {
         }
         var bitmap=new Bitmap(width,height,PixelFormat.Format24bppRgb);
         var data=bitmap.LockBits(new Rectangle(0,0,width,height),ImageLockMode.WriteOnly,PixelFormat.Format24bppRgb);
-        try { Marshal.Copy(pixels,0,data.Scan0,pixels.Length); } finally { bitmap.UnlockBits(data); }
+        try { for(int y=0;y<height;y++) Marshal.Copy(pixels,y*width*3,IntPtr.Add(data.Scan0,y*data.Stride),width*3); } finally { bitmap.UnlockBits(data); }
         return bitmap;
     }
     async void TickPreview() {
@@ -418,10 +440,13 @@ sealed class ScreenToOmt : Form {
             if(input.LastFrameTime<0) { if(row.Preview.Image!=null) row.SetImage(null); continue; }
             int quality=row.PreviewQuality.SelectedIndex; bool expanded=row.Viewer!=null;
             if(row.PreviewBusy || (ReferenceEquals(row.PreviewSource,input) && row.PreviewFrame==frames && row.PreviewMode==quality && row.PreviewExpanded==expanded)) continue;
-            int width=quality==2 || (quality==1 && expanded)?input.Width:quality==0?320:640;
-            int bytes=width*(width*input.Height/input.Width)*3;
-            if(row.PreviewSnapshot==null || row.PreviewSnapshot.Length!=input.Latest.Length) row.PreviewSnapshot=new byte[input.Latest.Length];
-            if(row.PreviewPixels==null || row.PreviewPixels.Length!=bytes) row.PreviewPixels=new byte[bytes];
+            lock(input.FrameLock) {
+                int edge=quality==2 || (quality==1 && expanded)?Math.Max(input.Width,input.Height):quality==0?320:640;
+                int max=Math.Max(input.Width,input.Height);
+                int bytes=Math.Max(1,input.Width*edge/max)*Math.Max(1,input.Height*edge/max)*3;
+                if(row.PreviewSnapshot==null || row.PreviewSnapshot.Length!=input.Latest.Length) row.PreviewSnapshot=new byte[input.Latest.Length];
+                if(row.PreviewPixels==null || row.PreviewPixels.Length!=bytes) row.PreviewPixels=new byte[bytes];
+            }
             row.PreviewSource=input; row.PreviewFrame=frames; row.PreviewMode=quality; row.PreviewExpanded=expanded; row.PreviewBusy=true;
             try {
                 var image=await Task.Run(()=>PreviewBitmap(input,expanded,quality,row.PreviewSnapshot,row.PreviewPixels));
@@ -452,6 +477,7 @@ sealed class ScreenToOmt : Form {
                 row.UsePassword.Checked=item.GetAttribute("passwordEnabled")=="true";
                 int value;
                 if(int.TryParse(item.GetAttribute("quality"),out value) && value>=0 && value<=2) row.Quality.SelectedIndex=value;
+                row.Aspect.SelectedIndex=item.GetAttribute("followAspect")=="true"?1:0;
                 row.Rate.SelectedIndex=item.GetAttribute("fps")=="auto"?2:item.GetAttribute("fps")=="30"?0:1;
                 if(int.TryParse(item.GetAttribute("previewQuality"),out value) && value>=0 && value<=2) row.PreviewQuality.SelectedIndex=value;
             }
@@ -468,6 +494,7 @@ sealed class ScreenToOmt : Form {
                 item.SetAttribute("type",row.Type.SelectedIndex==0?"AirPlay":row.Type.SelectedIndex==1?"Android":"Windows");
                 item.SetAttribute("capture",row.Method.SelectedIndex==4?"scrcpy-network":row.Method.SelectedIndex==3?"scrcpy-usb":row.Method.SelectedIndex==2?"smartview":row.Method.SelectedIndex==1?"program":"wireless");
                 item.SetAttribute("quality",row.Quality.SelectedIndex.ToString());
+                item.SetAttribute("followAspect",row.Aspect.SelectedIndex==1?"true":"false");
                 item.SetAttribute("fps",row.Rate.SelectedIndex==0?"30":row.Rate.SelectedIndex==1?"60":"auto");
                 item.SetAttribute("previewQuality",row.PreviewQuality.SelectedIndex.ToString());
                 item.SetAttribute("audioEnabled",row.AudioEnabled.Checked?"true":"false"); item.SetAttribute("muted",row.Muted.Checked?"true":"false"); item.SetAttribute("volume",row.Volume.Value.ToString());
