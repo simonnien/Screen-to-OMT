@@ -18,11 +18,11 @@ Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測�
 
 ### 手機／視窗 → OMT：Windows 與 Mac 接收工具
 
-目前下載版本：**1.2.1 Beta 1（測試版）**。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。
+目前下載版本：Windows **1.2.2 Beta 1**、Mac **1.2.1 Beta 1**（測試版）。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。
 
 | 電腦系統 | 下載程式 | 開啟方式 |
 | --- | --- | --- |
-| Windows 10／11 x64 | [下載 Windows ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.1-beta.1/Screen-to-OMT-1.2.1-beta.1-Windows.zip) | 解壓後執行 `Screen-to-OMT.exe` |
+| Windows 10／11 x64 | [下載 Windows ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.2-beta.1/Screen-to-OMT-1.2.2-beta.1-Windows.zip) | 解壓後執行 `Screen-to-OMT.exe` |
 | macOS 13 以上，Apple 晶片／Intel | [下載 Mac Universal ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.1-beta.1/Screen-to-OMT-macOS-universal-test.zip) | 解壓後將 `Screen to OMT.app` 拖入「應用程式」 |
 
 [查看所有版本與更新說明](https://github.com/simonnien/Screen-to-OMT/releases) · [Windows 使用／更新方法](docs/USER_GUIDE.md) · [Mac 安裝與權限](docs/MACOS.md)
@@ -32,7 +32,7 @@ Mac 測試版尚未經 Apple 公證；實際手機連線及影音同步仍需實
 ## 功能
 
 - 1～4 路輸入，各自命名、開始、停止，也可全部開始或停止。
-- Apple AirPlay 接收，各路可選擇是否設定密碼。
+- Apple AirPlay 接收，各路可選擇是否設定密碼；啟動前檢查連接埠，自動避開系統保留或已被占用的 TCP／UDP 連接埠。
 - Android／Windows 可擷取 Windows 無線顯示器接收視窗，或手動選取其他程式視窗。
 - Android 提供 [scrcpy USB／網路輸入](docs/ANDROID_SCRCPY.md)，可選設備及網路配對，自動擷取該路 scrcpy 畫面至 OMT；需要手機偵錯授權。
 - Android 另提供 [Samsung Smart View 直接接收測試版](docs/SMART_VIEW.md)，使用桌面 Miracast 元件，不需要手機 App、開發人員模式或應用程式註冊。

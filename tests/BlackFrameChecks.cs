@@ -31,6 +31,7 @@ static class BlackFrameChecks {
         catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
     static async Task Run(string root) {
+        CheckAirPlayPorts();
         CheckDirectPipePermissions();
         Video.Configure(root);
         foreach(int width in new[]{960,1280,1920}) {
@@ -64,6 +65,23 @@ static class BlackFrameChecks {
             }
         }
         await CheckMaximum(root);
+    }
+    static void CheckAirPlayPorts() {
+        if(AirPlayPorts.Select(0,p=>p==17800)!=17800 || AirPlayPorts.Select(3,p=>p==17830)!=17830)
+            throw new Exception("AirPlay fallback selection lost input isolation");
+        bool exhausted=false; try { AirPlayPorts.Select(0,p=>false); } catch(System.IO.IOException) { exhausted=true; }
+        if(!exhausted) throw new Exception("Port exhaustion did not fail clearly");
+        int first=AirPlayPorts.Select(0);
+        var tcp=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any,first+1);
+        try {
+            tcp.ExclusiveAddressUse=true; tcp.Start();
+            if(AirPlayPorts.CanBind(first) || AirPlayPorts.Select(0)==first) throw new Exception("Occupied TCP port was selected");
+        } finally { tcp.Stop(); }
+        using(var udp=new System.Net.Sockets.UdpClient(first+2)) {
+            if(AirPlayPorts.CanBind(first) || AirPlayPorts.Select(0)==first) throw new Exception("Occupied UDP port was selected");
+        }
+        if(!AirPlayPorts.CanBind(first)) throw new Exception("Probe leaked a bound socket");
+        Console.WriteLine("PASS: AirPlay skips reserved/occupied TCP+UDP blocks and releases probes; usable base "+first);
     }
     static void CheckDirectPipePermissions() {
         var security=SmartViewSession.CreatePipeSecurity();

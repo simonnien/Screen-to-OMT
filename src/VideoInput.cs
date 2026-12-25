@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Net.Sockets;
+using System.Net;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -30,6 +32,30 @@ static class Video {
         Environment.SetEnvironmentVariable("GST_PLUGIN_SYSTEM_PATH_1_0",Path.Combine(gst,"lib","gstreamer-1.0"));
         Directory.CreateDirectory(Path.Combine(root,"state"));
         Environment.SetEnvironmentVariable("GST_REGISTRY",Path.Combine(root,"state","gst-registry.bin"));
+    }
+}
+
+static class AirPlayPorts {
+    public static int Select(int index,Func<int,bool> available=null) {
+        if(index<0 || index>3) throw new ArgumentOutOfRangeException("index");
+        if(available==null) available=CanBind;
+        for(int attempt=0;attempt<100;attempt++) {
+            int candidate=attempt==0?7800+index*10:17800+index*10+(attempt-1)*100;
+            if(available(candidate)) return candidate;
+        }
+        throw new IOException("找不到可用的 AirPlay 連接埠，請停止其他接收器後再試。");
+    }
+    internal static bool CanBind(int first) {
+        if(first<1024 || first>65533) return false;
+        var sockets=new List<Socket>();
+        try {
+            for(int port=first;port<first+3;port++) foreach(var type in new[]{SocketType.Stream,SocketType.Dgram}) {
+                var socket=new Socket(AddressFamily.InterNetwork,type,type==SocketType.Stream?ProtocolType.Tcp:ProtocolType.Udp);
+                sockets.Add(socket); socket.ExclusiveAddressUse=true; socket.Bind(new IPEndPoint(IPAddress.Any,port));
+            }
+            return true;
+        } catch(SocketException) { return false; }
+        finally { foreach(var socket in sockets) socket.Dispose(); }
     }
 }
 
@@ -81,6 +107,7 @@ sealed class InputChannel {
     public OmtOutput Output;
     public Process Receiver;
     public string ConfigPath;
+    public int AirPlayBasePort;
     public IntPtr CaptureHwnd;
     public readonly bool UseSmartView;
     public SmartViewSession SmartView;
@@ -177,7 +204,8 @@ sealed class InputChannel {
         if(File.Exists(identityFile)) identity=File.ReadAllText(identityFile).Trim();
         else { var random=Guid.NewGuid().ToByteArray(); identity="02:"+BitConverter.ToString(random,0,5).Replace('-',':'); File.WriteAllText(identityFile,identity); }
         if(AudioEnabled) { pipeAudio=new PipeAudio(AcceptAudio,s=>AudioStatus=s); pipeAudio.Start(); AudioStatus="等待 AirPlay 聲音"; }
-        var config="n \""+Name+"\"\nnh\nm "+identity+"\np "+(7800+Index*10)+"\ns "+Width+"x"+Height+"@"+RequestedFps+"\nfps "+RequestedFps+"\nvs \""+Sink()+"\"\nas \""+(pipeAudio==null?"fakesink":pipeAudio.Sink)+"\"\nvsync no\n";
+        AirPlayBasePort=AirPlayPorts.Select(Index);
+        var config="n \""+Name+"\"\nnh\nm "+identity+"\np "+AirPlayBasePort+"\ns "+Width+"x"+Height+"@"+RequestedFps+"\nfps "+RequestedFps+"\nvs \""+Sink()+"\"\nas \""+(pipeAudio==null?"fakesink":pipeAudio.Sink)+"\"\nvsync no\n";
         if(password.Length>0) config+="pw \""+password+"\"\n";
         File.WriteAllText(ConfigPath,config,new UTF8Encoding(false));
         var info=new ProcessStartInfo(Path.Combine(root,"vendor","uxplay","uxplay-windows.exe")) {
@@ -203,6 +231,8 @@ sealed class InputChannel {
     }
     void Log(string line) {
         if(line==null) return;
+        if(line.IndexOf("Error initialising socket",StringComparison.OrdinalIgnoreCase)>=0)
+            Error="AirPlay 連接埠無法啟動，請停止後重新開始；工具會重新選擇可用連接埠。";
         if(password.Length>0) line=line.Replace(password,"<REDACTED>");
         try { lock(logLock) File.AppendAllText(Path.Combine(root,"state","input-receiver-"+Index+".log"),line+Environment.NewLine); }
         catch(IOException) { /* Logging must not terminate a video receiver. */ }
