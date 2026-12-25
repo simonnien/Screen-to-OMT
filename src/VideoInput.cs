@@ -269,8 +269,13 @@ sealed class InputChannel {
         blackPump=Task.Run(async delegate {
             while(Running) {
                 lock(outputLock) {
-                    bool disconnected; lock(FrameLock) disconnected=LastFrameTime<0;
-                    if(Running && Output!=null) { lock(FrameLock) { if(disconnected) Output.Send(black,Width,Height,OutputFps); else if(Video.Clock.Elapsed.TotalSeconds-LastFrameTime>.15) Output.Send(Latest,Width,Height,OutputFps); } }
+                    byte[] idle=null; int frameWidth,frameHeight;
+                    lock(FrameLock) {
+                        frameWidth=Width; frameHeight=Height;
+                        if(LastFrameTime<0) idle=black;
+                        else if(Video.Clock.Elapsed.TotalSeconds-LastFrameTime>.15) idle=Latest;
+                    }
+                    if(Running && Output!=null && idle!=null) Output.Send(idle,frameWidth,frameHeight,OutputFps);
                     if(Running && AudioEnabled && Output!=null && Video.Clock.Elapsed.TotalSeconds-lastAudio>.15) Output.SendAudio(silence);
                 }
                 await Task.Delay(100);
@@ -352,9 +357,12 @@ sealed class InputChannel {
                                     }
                                 }
                             }
+                            if(Width!=frameWidth || Height!=frameHeight) black=Video.Black(frameWidth,frameHeight);
+                            // Compression/network work must not hold the preview
+                            // snapshot lock. Publish dimensions with pixels only.
+                            Output.Send(scratch,frameWidth,frameHeight,OutputFps);
                             lock(FrameLock) {
-                                if(Width!=frameWidth || Height!=frameHeight) { Width=frameWidth; Height=frameHeight; black=Video.Black(Width,Height); }
-                                Output.Send(scratch,Width,Height,OutputFps);
+                                Width=frameWidth; Height=frameHeight;
                                 var old=Latest; Latest=scratch; scratch=old; LastFrameTime=Video.Clock.Elapsed.TotalSeconds;
                             }
                         }
