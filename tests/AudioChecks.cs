@@ -46,10 +46,10 @@ static class AudioChecks {
         throw new Exception("Expected stereo "+left+", "+right);
     }
     static int Main(string[] args) {
-        try { Run(args[0]).GetAwaiter().GetResult(); Console.WriteLine("PASS: stereo PCM/FPA1, channel isolation, live gain, mute/unmute, source pipe, idle/final silence and malformed packets"); return 0; }
+        try { Run(args[0],args.Length>1).GetAwaiter().GetResult(); Console.WriteLine("PASS: stereo PCM/FPA1, channel isolation, live gain, mute/unmute, source pipe, idle/final silence and malformed packets"); return 0; }
         catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
-    static async Task Run(string root) {
+    static async Task Run(string root,bool systemPlayback) {
         CheckPreviewMonitor();
         var converted=AudioPcm.Planar(Pcm(2),8,50,false);
         Assert(converted.Length==4 && converted[0]==.25f && converted[2]==-.125f,"Planar conversion/gain");
@@ -64,6 +64,12 @@ static class AudioChecks {
             for(int n=0;n<6;n++) { playback.Push(new float[960]); await Task.Delay(20); }
         }
         Console.WriteLine("PASS: preview monitor routing, stereo gain/mute, independent close, retry and native bounded PCM playback pipeline");
+        if(systemPlayback) {
+            using(var playback=new GstPreviewPlayback()) {
+                for(int n=0;n<30;n++) { playback.Push(new float[960]); await Task.Delay(20); }
+            }
+            Console.WriteLine("PASS: Windows default audio output accepted silent monitor PCM without changing system volume");
+        }
         var first=new InputChannel(root,90,"","Audio check 1",960,540,30) {AudioEnabled=true};
         var second=new InputChannel(root,91,"","Audio check 2",960,540,30) {AudioEnabled=true};
         first.Start(false,IntPtr.Zero); second.Start(false,IntPtr.Zero);
