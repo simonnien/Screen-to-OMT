@@ -18,12 +18,12 @@ Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測�
 
 ### 手機／視窗 → OMT：Windows 與 Mac 接收工具
 
-目前下載版本：Windows／Mac **1.2.3 Beta 1**（測試版）。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。
+目前下載版本：Windows／Mac **1.2.4 Beta 1**（測試版）。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。
 
 | 電腦系統 | 下載程式 | 開啟方式 |
 | --- | --- | --- |
-| Windows 10／11 x64 | [下載 Windows ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.3-beta.1/Screen-to-OMT-1.2.3-beta.1-Windows.zip) | 解壓後執行 `Screen-to-OMT.exe` |
-| macOS 13 以上，Apple 晶片／Intel | [下載 Mac Universal ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.3-beta.1/Screen-to-OMT-macOS-universal-test.zip) | 解壓後將 `Screen to OMT.app` 拖入「應用程式」 |
+| Windows 10／11 x64 | [下載 Windows ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.4-beta.1/Screen-to-OMT-1.2.4-beta.1-Windows.zip) | 解壓後執行 `Screen-to-OMT.exe` |
+| macOS 13 以上，Apple 晶片／Intel | [下載 Mac Universal ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.4-beta.1/Screen-to-OMT-macOS-universal-test.zip) | 解壓後將 `Screen to OMT.app` 拖入「應用程式」 |
 
 [查看所有版本與更新說明](https://github.com/simonnien/Screen-to-OMT/releases) · [Windows 使用／更新方法](docs/USER_GUIDE.md) · [Mac 安裝與權限](docs/MACOS.md)
 
