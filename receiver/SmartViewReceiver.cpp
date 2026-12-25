@@ -53,7 +53,8 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
     std::atomic<unsigned> callbacks{0};
     unsigned completedFrames=0;
     double readMs=0,convertMs=0,sendMs=0;
-    bool settingsChanged=false,audioPlayback=false;
+    bool settingsChanged=false,audioPlayback=false,followAspect=false;
+    int maximumEdge=1280;
 
     void Configure(PWSTR commandLine) {
         int count=0; auto values=CommandLineToArgvW(commandLine,&count);
@@ -63,6 +64,11 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             for(int i=0;i+1<count;i+=2) options[values[i]]=values[i+1];
             pipeName=options.at(L"--pipe"); controlName=options.at(L"--control"); name=options.at(L"--name");
             width=std::stoi(options.at(L"--width")); height=std::stoi(options.at(L"--height")); fps=std::stoi(options.at(L"--fps"));
+            maximumEdge=width;
+            if(options.count(L"--follow")) {
+                if(options[L"--follow"]!=L"0" && options[L"--follow"]!=L"1") throw hresult_invalid_argument();
+                followAspect=options[L"--follow"]==L"1";
+            }
             if(options.count(L"--audio")) {
                 if(options[L"--audio"]!=L"0" && options[L"--audio"]!=L"1") throw hresult_invalid_argument();
                 audioPlayback=options[L"--audio"]==L"1";
@@ -218,13 +224,24 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             lastFrame=now;
             int nw=static_cast<int>(source.PlaybackSession().NaturalVideoWidth());
             int nh=static_cast<int>(source.PlaybackSession().NaturalVideoHeight());
-            if(!nw || !nh) return;
-            if(nw!=lastNaturalWidth || nh!=lastNaturalHeight) {
+            if(nw<=0 || nh<=0 || nw>32768 || nh>32768) return;
+            if(followAspect) {
+                double scale=static_cast<double>(maximumEdge)/std::max(nw,nh);
+                int nextWidth=std::max(2,static_cast<int>(nw*scale)/2*2);
+                int nextHeight=std::max(2,static_cast<int>(nh*scale));
+                if(nextWidth!=width || nextHeight!=height) {
+                    width=nextWidth; height=nextHeight;
+                    gpu=VideoFrame::CreateAsDirect3D11SurfaceBacked(DirectXPixelFormat::B8G8R8A8UIntNormalized,width,height);
+                    software=VideoFrame(BitmapPixelFormat::Bgra8,width,height);
+                }
+            }
+            if(!followAspect && (nw!=lastNaturalWidth || nh!=lastNaturalHeight)) {
                 blank.CopyToAsync(gpu).get(); lastNaturalWidth=nw; lastNaturalHeight=nh;
             }
+            lastNaturalWidth=nw; lastNaturalHeight=nh;
             float ratio=std::min(static_cast<float>(width)/nw,static_cast<float>(height)/nh);
             float w=nw*ratio,h=nh*ratio;
-            source.CopyFrameToVideoSurface(gpu.Direct3DSurface(),Rect{(width-w)/2,(height-h)/2,w,h});
+            source.CopyFrameToVideoSurface(gpu.Direct3DSurface(),followAspect?Rect{0,0,static_cast<float>(width),static_cast<float>(height)}:Rect{(width-w)/2,(height-h)/2,w,h});
             gpu.CopyToAsync(software).get();
             Buffer buffer(static_cast<uint32_t>(width*height*4)); buffer.Length(width*height*4);
             software.SoftwareBitmap().CopyToBuffer(buffer);
@@ -233,7 +250,8 @@ struct Receiver : implements<Receiver,winrt::Windows::Foundation::IInspectable> 
             std::vector<uint8_t> uyvy(static_cast<size_t>(width)*height*2);
             BgraToUyvy(bgra,uyvy.data(),static_cast<size_t>(width)*height);
             auto converted=std::chrono::steady_clock::now();
-            if(!WriteAll(video.get(),uyvy.data(),uyvy.size())) { video.close(); }
+            uint32_t header[]={0x314f5453,static_cast<uint32_t>(width),static_cast<uint32_t>(height),static_cast<uint32_t>(uyvy.size())};
+            if((followAspect && !WriteAll(video.get(),header,sizeof(header))) || !WriteAll(video.get(),uyvy.data(),uyvy.size())) { video.close(); }
             auto sent=std::chrono::steady_clock::now();
             readMs+=std::chrono::duration<double,std::milli>(copied-now).count();
             convertMs+=std::chrono::duration<double,std::milli>(converted-copied).count();

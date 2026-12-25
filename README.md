@@ -18,12 +18,12 @@ Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測�
 
 ### 手機／視窗 → OMT：Windows 與 Mac 接收工具
 
-目前下載版本：Windows／Mac **1.2.3 Beta 1**（測試版）。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。
+目前下載版本：Windows／Mac **1.2.4 Beta 1**（測試版）。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。
 
 | 電腦系統 | 下載程式 | 開啟方式 |
 | --- | --- | --- |
-| Windows 10／11 x64 | [下載 Windows ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.3-beta.1/Screen-to-OMT-1.2.3-beta.1-Windows.zip) | 解壓後執行 `Screen-to-OMT.exe` |
-| macOS 13 以上，Apple 晶片／Intel | [下載 Mac Universal ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.3-beta.1/Screen-to-OMT-macOS-universal-test.zip) | 解壓後將 `Screen to OMT.app` 拖入「應用程式」 |
+| Windows 10／11 x64 | [下載 Windows ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.4-beta.1/Screen-to-OMT-1.2.4-beta.1-Windows.zip) | 解壓後執行 `Screen-to-OMT.exe` |
+| macOS 13 以上，Apple 晶片／Intel | [下載 Mac Universal ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.2.4-beta.1/Screen-to-OMT-macOS-universal-test.zip) | 解壓後將 `Screen to OMT.app` 拖入「應用程式」 |
 
 [查看所有版本與更新說明](https://github.com/simonnien/Screen-to-OMT/releases) · [Windows 使用／更新方法](docs/USER_GUIDE.md) · [Mac 安裝與權限](docs/MACOS.md)
 
@@ -38,6 +38,7 @@ Mac 測試版尚未經 Apple 公證；實際手機連線及影音同步仍需實
 - Android 另提供 [Samsung Smart View 直接接收測試版](docs/SMART_VIEW.md)，使用桌面 Miracast 元件，不需要手機 App、開發人員模式或應用程式註冊。
 - 各路獨立發布 OMT 來源，預設名稱為 `Screen Input 1` 等。
 - 540p、720p、1080p；30 fps、60 fps 或最大模式。
+- 每路可選[固定 16:9 或跟隨裝置比例](docs/ASPECT_RATIO.md)，預覽及 OMT 會一起調整，支援來源橫直切換。
 - 各路可選傳送聲音，並即時獨立靜音及調整 0–100% 音量；預設關閉，需自行勾選。
 - 小預覽與放大預覽，預覽畫質可即時切換；開啟放大檢視時可監聽該路聲音，關閉即停止監聽；支援全螢幕按鈕、F11 切換與 Esc 退出全螢幕。
 - 預覽以約 60Hz 排程，背景轉換只保留最新畫面；實際更新率依來源與電腦效能而定。

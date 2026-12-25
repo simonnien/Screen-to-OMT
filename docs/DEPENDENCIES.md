@@ -18,6 +18,10 @@ vendor/
 將完整程式與 GStreamer／Qt 相依檔放入 `vendor/uxplay`，不要只放 EXE。
 Apple 接收需要 Bonjour 服務；首次設定依上游程式的安裝流程完成。
 
+「跟隨裝置」模式會使用 GStreamer GDP 將來源尺寸與每幀畫面一起傳到本機管線，旋轉時不會猜測黑邊。固定 16:9 仍沿用原本的原始影像管線。完整 Windows 發行包包含 `vendor/uxplay/lib/gstreamer-1.0/libgstgdp.dll`。
+
+自行準備執行元件時，既有 GStreamer 為 **1.28.1**，請執行 `vendor\capture-python\python.exe tools\install_gdp.py` 安裝相同版本的 GDP 外掛。腳本只從 [MSYS2 官方封存](https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gst-plugins-bad-1.28.1-1-any.pkg.tar.zst) 擷取單一 DLL，檢查封存與 DLL 的 SHA-256，不會修改系統安裝。封存 SHA-256：`026cf734ebc3b4bef6b61e9dddc11bbbc30f7b839417fb2ec10e4ea6ff713453`；DLL：`b78488c674375368cbd78e5367eee6c72df12e7ce809087964cae49076c5397c`。上游原始碼與授權見 [GStreamer GDP](https://gitlab.freedesktop.org/gstreamer/gstreamer/-/tree/1.28.1/subprojects/gst-plugins-bad/gst/gdp)，本專案保留 LGPL 授權文本。
+
 本工具暫時使用上游的使用者參數檔並在正常停止時還原。使用期間不要另開一份獨立接收器修改參數。
 
 ## OMT

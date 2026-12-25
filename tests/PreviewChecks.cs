@@ -10,6 +10,20 @@ static class PreviewChecks {
         catch(Exception error) { Console.Error.WriteLine(error.Message); return 1; }
     }
     static void Run() {
+        var aspectRow=new InputRow(0); aspectRow.Aspect.SelectedIndex=1;
+        aspectRow.InspectImage(); Application.DoEvents();
+        aspectRow.SetImage(new Bitmap(480,640)); Application.DoEvents();
+        if(aspectRow.Viewer.ClientSize.Width>=aspectRow.Viewer.ClientSize.Height) throw new Exception("Portrait preview window did not follow source");
+        aspectRow.Viewer.ToggleFullscreen(); Rectangle fullscreenBounds=aspectRow.Viewer.Bounds;
+        aspectRow.SetImage(new Bitmap(800,600)); Application.DoEvents();
+        if(aspectRow.Viewer.Bounds!=fullscreenBounds) throw new Exception("Source rotation resized fullscreen monitor bounds");
+        aspectRow.Viewer.HandlePreviewKey(Keys.Escape); Application.DoEvents();
+        if(aspectRow.Viewer.ClientSize.Width<=aspectRow.Viewer.ClientSize.Height) throw new Exception("Exiting fullscreen did not follow current source");
+        aspectRow.Aspect.SelectedIndex=0; Rectangle fixedBounds=aspectRow.Viewer.Bounds;
+        aspectRow.SetImage(new Bitmap(480,640)); Application.DoEvents();
+        if(aspectRow.Viewer.Bounds!=fixedBounds) throw new Exception("Fixed mode resized preview window");
+        aspectRow.Viewer.Close(); aspectRow.SetImage(null); aspectRow.Panel.Dispose();
+        Console.WriteLine("PASS: optional portrait/landscape preview sizing, fullscreen stability and fixed mode");
         var previewRow=new InputRow(0); bool monitoring=false; int changes=0;
         previewRow.MonitorChanged=delegate(bool value) { monitoring=value; changes++; };
         previewRow.InspectImage(); Application.DoEvents();

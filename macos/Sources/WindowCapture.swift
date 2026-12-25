@@ -25,12 +25,21 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private let silentAudio=Data(repeating:0,count:19200)
     private var lastFrame=0.0,lastPreview=0.0,rateStart=0.0
     private var frameCount=0,measuredRate=60
-    private let width: Int,height: Int,requestedRate: Int
+    private var width: Int,height: Int
+    private let maximumEdge: Int,requestedRate: Int,followAspect: Bool
+    private var geometryTask: Task<Void,Never>?
     var onPreview: ((CGImage)->Void)?
     var onRate: ((Double)->Void)?
     var onFailure: ((String)->Void)?
 
-    init(width: Int,height: Int,fps: Int) { self.width=width; self.height=height; requestedRate=fps }
+    init(width: Int,height: Int,fps: Int,followAspect: Bool=false) {
+        self.width=width; self.height=height; maximumEdge=width; requestedRate=fps; self.followAspect=followAspect
+    }
+    private func dimensions(_ rect: CGRect) -> (Int,Int) {
+        guard rect.width.isFinite,rect.height.isFinite,rect.width>0,rect.height>0 else { return (maximumEdge,maximumEdge*9/16) }
+        let scale=Double(maximumEdge)/max(rect.width,rect.height)
+        return (max(2,Int(rect.width*scale)/2*2),max(2,Int(rect.height*scale)))
+    }
     func setAudio(enabled: Bool,muted: Bool,volume: Int) {
         queue.async {
             if self.audioMuted != muted || volume==0 { self.monitor.reset() }
@@ -54,7 +63,9 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
     func start(window: SCWindow,name: String) async throws {
         guard let created=name.withCString({sto_create($0)}) else { throw InputFailure.message("無法建立 OMT 輸出。") }
+        let initial=followAspect ? dimensions(window.frame) : (width,height)
         queue.sync {
+            width=initial.0; height=initial.1
             sender=created; active=true; rateStart=ProcessInfo.processInfo.systemUptime
             measuredRate=requestedRate==0 ? 60 : requestedRate
             let timer=DispatchSource.makeTimerSource(queue:queue)
@@ -63,7 +74,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             heartbeat=timer; timer.resume()
         }
         let config=SCStreamConfiguration()
-        config.width=width; config.height=height
+        config.width=initial.0; config.height=initial.1
         config.minimumFrameInterval=CMTime(value:1,timescale:Int32(requestedRate==0 ? 240 : requestedRate))
         config.pixelFormat=kCVPixelFormatType_32BGRA; config.queueDepth=3
         config.showsCursor=false; config.capturesAudio=false; config.scalesToFit=true
@@ -73,6 +84,27 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         try capture.addStreamOutput(self,type:.screen,sampleHandlerQueue:queue)
         stream=capture
         try await capture.startCapture()
+        if followAspect {
+            geometryTask=Task { [weak self,weak capture] in
+                var configured=initial
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(nanoseconds:500_000_000)
+                        guard let self=self,let capture=capture else { return }
+                        let content=try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false)
+                        guard !Task.isCancelled,let current=content.windows.first(where:{$0.windowID==window.windowID && $0.owningApplication?.processID==window.owningApplication?.processID}) else { continue }
+                        let size=self.dimensions(current.frame)
+                        let changed=configured.0 != size.0 || configured.1 != size.1
+                        if changed {
+                            config.width=size.0; config.height=size.1
+                            try await capture.updateConfiguration(config)
+                            configured=size
+                        }
+                    } catch is CancellationError { return }
+                      catch { /* Transient source enumeration failure: keep last valid size. */ }
+                }
+            }
+        }
     }
     func stream(_ stream: SCStream,didOutputSampleBuffer sampleBuffer: CMSampleBuffer,of type: SCStreamOutputType) {
         guard active,type == .screen,sampleBuffer.isValid,
@@ -80,7 +112,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
               let status=attachments.first?[.status] as? Int,SCFrameStatus(rawValue:status) == .complete,
               let pixels=CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let now=ProcessInfo.processInfo.systemUptime
-        latest=pixels; lastFrame=now; frameCount+=1
+        latest=pixels; width=CVPixelBufferGetWidth(pixels); height=CVPixelBufferGetHeight(pixels); lastFrame=now; frameCount+=1
         if now-rateStart>=0.5 {
             let rate=Double(frameCount)/(now-rateStart); measuredRate=max(1,min(1000,Int(rate.rounded())))
             onRate?(rate); frameCount=0; rateStart=now
@@ -92,7 +124,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 guard let self=self else { return }
                 defer{self.previewSlot.signal()}
                 let image=CIImage(cvPixelBuffer:pixels)
-                let scale=min(1,640/image.extent.width)
+                let scale=min(1,640/max(image.extent.width,image.extent.height))
                 let thumbnail=image.transformed(by:CGAffineTransform(scaleX:scale,y:scale))
                 if let rendered=self.context.createCGImage(thumbnail,from:thumbnail.extent) { self.onPreview?(rendered) }
             }
@@ -117,6 +149,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     func stream(_ stream: SCStream,didStopWithError error: Error) { onFailure?("視窗擷取已停止，請重新開始此輸入。") }
     func stop() async {
         monitor.setEnabled(false)
+        geometryTask?.cancel(); await geometryTask?.value; geometryTask=nil
         let capture=stream; stream=nil
         try? await capture?.stopCapture()
         await withCheckedContinuation { continuation in

@@ -17,10 +17,10 @@ static class ScrcpyLifecycleChecks {
         var limits=new Native.JobLimits(); limits.Basic.Flags=0x2000;
         if(job==IntPtr.Zero || !Native.SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(Native.JobLimits)))) throw new Exception("Cannot create test job");
         var first=new InputChannel(root,94,"","scrcpy fixture first",960,540,60);
-        var second=new InputChannel(root,95,"","scrcpy fixture second",960,540,60);
+        var second=new InputChannel(root,95,"","scrcpy fixture second",960,540,60,false,true);
         try {
             first.Scrcpy=new ScrcpySession(fixture,"USB001",960,540,60);
-            second.Scrcpy=new ScrcpySession(fixture,"192.168.1.20:37123",960,540,60);
+            second.Scrcpy=new ScrcpySession(fixture,"192.168.1.20:37123",960,540,60,true);
             first.CaptureHwnd=await first.Scrcpy.Start(job); second.CaptureHwnd=await second.Scrcpy.Start(job);
             if(first.CaptureHwnd==second.CaptureHwnd) throw new Exception("Inputs captured the same window");
             first.Start(true,job); second.Start(true,job);
@@ -31,6 +31,16 @@ static class ScrcpyLifecycleChecks {
             }
             if(first.Frames<3 || second.Frames<3) throw new Exception("Selected-window capture did not deliver frames");
             lock(first.FrameLock) if(first.Latest[(540/2*960+960/2)*2+1]<40) throw new Exception("Capture is black instead of fixture content");
+            bool portrait=false,landscape=false;
+            for(int i=0;i<70 && !(portrait && landscape);i++) {
+                lock(second.FrameLock) {
+                    portrait|=second.Width==720 && second.Height==960;
+                    landscape|=second.Width==960 && second.Height==720;
+                }
+                await Task.Delay(100);
+            }
+            if(!portrait || !landscape) throw new Exception("Real window capture did not follow source rotation");
+            Console.WriteLine("PASS: real Windows Graphics Capture + Python framed pipe follows portrait and landscape");
             var firstSession=first.Scrcpy;
             await first.Stop();
             if(!firstSession.HasExited) throw new Exception("Stopped session is still alive");
