@@ -14,6 +14,20 @@ static class PreviewChecks {
         previewRow.MonitorChanged=delegate(bool value) { monitoring=value; changes++; };
         previewRow.InspectImage(); Application.DoEvents();
         if(!monitoring || previewRow.Monitor==null || !previewRow.Monitor.Checked) throw new Exception("Opening preview did not enable monitoring");
+        Rectangle normalBounds=previewRow.Viewer.Bounds;
+        previewRow.FullscreenButton.PerformClick(); Application.DoEvents();
+        if(!previewRow.Viewer.IsFullscreen || previewRow.Viewer.FormBorderStyle!=FormBorderStyle.None || previewRow.Viewer.Bounds!=Screen.FromControl(previewRow.Viewer).Bounds)
+            throw new Exception("Fullscreen does not cover the viewer's current monitor");
+        if(!monitoring || changes!=1) throw new Exception("Fullscreen interrupted audio monitoring");
+        previewRow.Monitor.Focus();
+        if(!previewRow.Viewer.HandlePreviewKey(Keys.Escape)) throw new Exception("Escape did not exit fullscreen");
+        Application.DoEvents();
+        if(previewRow.Viewer.IsFullscreen || previewRow.Viewer.Bounds!=normalBounds) throw new Exception("Fullscreen did not restore normal bounds");
+        previewRow.Viewer.WindowState=FormWindowState.Maximized; Application.DoEvents();
+        previewRow.Viewer.HandlePreviewKey(Keys.F11); previewRow.Viewer.HandlePreviewKey(Keys.Escape); Application.DoEvents();
+        if(previewRow.Viewer.WindowState!=FormWindowState.Maximized) throw new Exception("Fullscreen did not restore maximized state");
+        previewRow.Viewer.WindowState=FormWindowState.Normal;
+        Console.WriteLine("PASS: fullscreen button, F11/Escape, current monitor bounds, window restore and uninterrupted monitoring");
         previewRow.Monitor.Checked=false;
         if(monitoring) throw new Exception("Preview monitor switch did not stop monitoring");
         previewRow.Monitor.Checked=true; previewRow.Viewer.Close(); Application.DoEvents();
