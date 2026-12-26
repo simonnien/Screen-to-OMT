@@ -45,6 +45,9 @@ def inspect(path):
 
 def verify(app):
     contents = app / "Contents"
+    icon = (contents / "Resources" / "ScreenToOMT.icns").read_bytes()
+    if icon[:4] != b"icns" or struct.unpack_from(">I", icon, 4)[0] != len(icon):
+        raise ValueError("Application icon missing or invalid")
     common = [contents / "MacOS" / "ScreenToOMT", *sorted((contents / "Frameworks").glob("*.dylib"))]
     if len(common) < 3:
         raise ValueError("OMT native libraries missing")

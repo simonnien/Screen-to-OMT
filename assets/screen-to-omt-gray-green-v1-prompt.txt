@@ -1,0 +1,6 @@
+Tool: built-in image_gen (image edit).
+Reference: the previously generated Screen to OMT monitor / wireless / output-arrow icon.
+Final PNG is the unchanged image_gen result. ICO contains standard resized PNG frames at 16, 24, 32, 48, 64, 128 and 256 pixels.
+
+Final prompt:
+Recolor this desktop application icon to a strictly muted GRAY-GREEN palette as requested by the user. Preserve all existing geometry, layout, scale, strokes, monitor, wireless arcs and right arrow exactly. Background: solid deep green-gray #34433D, no blue tint. Monitor and wireless arcs: desaturated sage gray-green #92A69A. Arrow: very pale green-gray #D9E2DC, not pure white. Very low saturation, calm understated professional utility icon. Flat uniform matte opaque colors, no bright colors, no cyan, no blue, no gradients, no texture, no glow. The entire square canvas is fully opaque and uses the same solid background color, including the corners and all spaces around and inside the shapes. No black patches, no cutouts, no text.

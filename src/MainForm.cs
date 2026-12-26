@@ -115,7 +115,7 @@ sealed class InputRow {
     }
     public void InspectImage() {
         if(Viewer!=null && !Viewer.IsDisposed) { Viewer.Activate(); return; }
-        Viewer=new PreviewWindow {Text=Name.Text+"｜預覽",Width=980,Height=600,KeyPreview=true};
+        Viewer=new PreviewWindow {Text=Name.Text+"｜預覽",Width=980,Height=600,KeyPreview=true,Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)};
         LargePreview=new PictureBox {Dock=DockStyle.Fill,BackColor=Color.Black,SizeMode=PictureBoxSizeMode.Zoom};
         if(Preview.Image!=null) LargePreview.Image=(Image)Preview.Image.Clone();
         Viewer.Controls.Add(LargePreview);
@@ -168,6 +168,16 @@ sealed class ScreenToOmt : Form {
     readonly FlowLayoutPanel list=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12)};
     readonly Button startAll=new Button {Text="全部開始",Width=115,Height=32};
     readonly Button stopAll=new Button {Text="全部停止",Width=115,Height=32};
+    readonly AudioMixOutput microphone=new AudioMixOutput();
+    readonly TextBox audioStreamUrl=new TextBox {Width=440,ReadOnly=true};
+    readonly Button copyAudioUrl=new Button {Text="複製網址",Width=100,Height=30};
+    readonly Button microphoneStart=new Button {Text="開始音訊串流",Width=125,Height=30};
+    readonly Button microphoneStop=new Button {Text="停止音訊串流",Width=125,Height=30,Enabled=false};
+    readonly Label microphoneStatus=new Label {Width=1000,Height=26,Text="音訊串流未啟動；先勾選各路「傳送聲音」並開始。"};
+    int audioStreamPort=19765;
+    volatile HttpAudioStream audioStream;
+    string microphoneHint;
+    bool microphoneBusy;
     readonly Label status=new Label {Dock=DockStyle.Bottom,Height=42,Padding=new Padding(12,3,0,0)};
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=15};
 
@@ -185,13 +195,19 @@ sealed class ScreenToOmt : Form {
 
     public ScreenToOmt() {
         Text="Screen to OMT｜螢幕輸入轉 OMT"; Width=1090; Height=850;
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         MinimumSize=new Size(800,550); Font=new Font("Microsoft JhengHei UI",10);
-        var header=new FlowLayoutPanel {Dock=DockStyle.Top,Height=92,Padding=new Padding(12),WrapContents=true};
+        var header=new FlowLayoutPanel {Dock=DockStyle.Top,Height=225,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(12),WrapContents=true};
         header.Controls.AddRange(new Control[]{new Label{Text="輸入數量",Width=80,Height=30},inputCount,startAll,stopAll});
         var open=new Button {Text="開啟無線顯示器",Width=165,Height=32};
         var pin=new Button {Text="投影 PIN 設定",Width=145,Height=32};
         header.Controls.Add(open); header.Controls.Add(pin);
         header.Controls.Add(new Label {Width=1000,Height=32,Text="FreeShow 的 OMT 目前只收影像；聲音需使用支援 OMT 音訊的接收器。靜音／音量可即時調整。"});
+        header.Controls.AddRange(new Control[]{new Label{Text="FreeShow 音訊",Width=120,Height=28},audioStreamUrl,copyAudioUrl,microphoneStart,microphoneStop});
+        header.Controls.Add(microphoneStatus);
+        var cableHelp=new LinkLabel {Text="FreeShow：音訊 → 音訊串流 → 新增，名稱填 Screen to OMT 混音，數值貼上此網址；免音效驅動",Width=1000,Height=30};
+        cableHelp.LinkClicked+=delegate { Process.Start("https://freeshow.app/docs/drawer"); };
+        header.Controls.Add(cableHelp);
         Controls.Add(list); Controls.Add(header); Controls.Add(status);
         for(int i=0;i<rows.Length;i++) {
             int index=i; var row=rows[i]=new InputRow(i); list.Controls.Add(row.Panel);
@@ -216,7 +232,20 @@ sealed class ScreenToOmt : Form {
             row.Inspect.Click+=delegate { row.InspectImage(); };
             row.MonitorChanged=delegate(bool enabled) { if(inputs[index]!=null) inputs[index].SetPreviewMonitoring(enabled); };
         }
-        LoadPreferences(); loading=false;
+        copyAudioUrl.Click+=delegate { if(!string.IsNullOrEmpty(audioStreamUrl.Text)) Clipboard.SetText(audioStreamUrl.Text); };
+        microphoneStart.Click+=delegate {
+            try {
+                Video.Configure(root); microphoneHint=null;
+                microphone.StartStream(()=> { var server=new HttpAudioStream(audioStreamPort); audioStream=server; return server; });
+                UpdateMicrophoneControls();
+            } catch(Exception ex) { microphoneStatus.Text=ex.Message; }
+        };
+        microphoneStop.Click+=async delegate {
+            microphoneBusy=true; UpdateMicrophoneControls();
+            try { await microphone.Stop(); }
+            finally { microphoneBusy=false; UpdateMicrophoneControls(); }
+        };
+        LoadPreferences(); RefreshAudioStreamUrl(); loading=false;
         inputCount.ValueChanged+=delegate { UpdateRows(); SavePreferences(); };
         startAll.Click+=async delegate {
             if(allBusy) return; allBusy=true; UpdateRows();
@@ -237,9 +266,28 @@ sealed class ScreenToOmt : Form {
         };
         UpdateRows(); for(int i=0;i<4;i++) RefreshWindows(i);
     }
-    bool AnyBusy() { foreach(var row in rows) if(row.Busy) return true; return false; }
+    bool AnyBusy() { if(microphoneBusy) return true; foreach(var row in rows) if(row.Busy) return true; return false; }
+    void RefreshAudioStreamUrl() {
+        audioStreamUrl.Text="http://127.0.0.1:"+audioStreamPort+"/audio.mp3";
+        UpdateMicrophoneControls();
+    }
+    void UpdateMicrophoneControls() {
+        microphoneStart.Enabled=!microphone.Started && !microphoneBusy && !allBusy;
+        microphoneStop.Enabled=microphone.Started && !microphoneBusy && !allBusy;
+        var server=audioStream;
+        copyAudioUrl.Enabled=server!=null && server.Running && microphone.Running;
+        if(server!=null && server.Running && server.Port!=audioStreamPort) {
+            audioStreamPort=server.Port; audioStreamUrl.Text=server.Url; SavePreferences();
+        }
+        if(microphone.Error!=null) microphoneStatus.Text=microphone.Error;
+        else if(microphone.Started) {
+            int connected=server==null?0:server.Clients;
+            microphoneStatus.Text=microphone.Running?"全部裝置混音｜FreeShow 連線："+connected+"｜"+(microphone.Peak>=.99f?"音量達上限，請降低各路音量。":microphone.Peak>.001f?"有聲音":"等待來源聲音"):"正在停止音訊串流…";
+        } else microphoneStatus.Text=microphoneHint??"音訊串流未啟動；先勾選各路「傳送聲音」，再開始串流並將網址加到 FreeShow。";
+    }
     bool AnyInput() { foreach(var input in inputs) if(input!=null) return true; return false; }
     void UpdateRows() {
+        UpdateMicrophoneControls();
         int count=(int)inputCount.Value;
         inputCount.Enabled=!running && !AnyBusy() && !allBusy;
         startAll.Enabled=stopAll.Enabled=!allBusy && !AnyBusy();
@@ -343,6 +391,7 @@ sealed class ScreenToOmt : Form {
             int[] widths={960,1280,1920},heights={540,720,1080};
             channel=new InputChannel(root,index,secret,name,widths[row.Quality.SelectedIndex],heights[row.Quality.SelectedIndex],row.Rate.SelectedIndex==0?30:row.Rate.SelectedIndex==1?60:0,direct,row.Aspect.SelectedIndex==1);
             channel.AudioEnabled=row.AudioEnabled.Checked; channel.SetAudio(row.Volume.Value,row.Muted.Checked);
+            channel.RouteAudio=microphone.Push; channel.ClearRoutedAudio=microphone.Clear;
             if(scrcpy) {
                 channel.ScrcpySerial=device.Serial;
                 channel.Scrcpy=new ScrcpySession(root,device.Serial,channel.Width,channel.Height,channel.Fps,channel.FollowAspect);
@@ -387,7 +436,7 @@ sealed class ScreenToOmt : Form {
     async Task StopAll() {
         if(allBusy || AnyBusy()) return;
         allBusy=true; UpdateRows();
-        try { for(int i=0;i<4;i++) await StopOne(i); }
+        try { for(int i=0;i<4;i++) await StopOne(i); await microphone.Stop(); }
         finally { allBusy=false; UpdateRows(); }
     }
     static int Clip(int value) { return value<0?0:value>255?255:value; }
@@ -421,6 +470,7 @@ sealed class ScreenToOmt : Form {
     async void TickPreview() {
         double elapsed=fpsClock.Elapsed.TotalSeconds;
         bool measure=elapsed>=.5;
+        if(measure) UpdateMicrophoneControls();
         if(measure) fpsClock.Restart();
         for(int i=0;i<4;i++) {
             var input=inputs[i]; if(input==null || rows[i].Busy) continue;
@@ -467,6 +517,7 @@ sealed class ScreenToOmt : Form {
         try {
             var doc=new XmlDocument(); doc.XmlResolver=null;
             using(var reader=XmlReader.Create(PreferencesPath,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null})) doc.Load(reader);
+            int port; if(int.TryParse(doc.DocumentElement.GetAttribute("audioStreamPort"),out port) && port>=1024 && port<=65435) audioStreamPort=port;
             int count; if(int.TryParse(doc.DocumentElement.GetAttribute("count"),out count) && count>=1 && count<=4) inputCount.Value=count;
             foreach(XmlElement item in doc.DocumentElement.SelectNodes("Input")) {
                 int index; if(!int.TryParse(item.GetAttribute("index"),out index) || index<0 || index>=4) continue;
@@ -493,6 +544,7 @@ sealed class ScreenToOmt : Form {
             Directory.CreateDirectory(Path.Combine(root,"state"));
             Directory.CreateDirectory(Path.GetDirectoryName(PreferencesPath));
             var doc=new XmlDocument(); var settings=doc.CreateElement("Inputs"); settings.SetAttribute("count",inputCount.Value.ToString()); doc.AppendChild(settings);
+            settings.SetAttribute("audioStreamPort",audioStreamPort.ToString());
             for(int i=0;i<4;i++) {
                 var row=rows[i]; var item=doc.CreateElement("Input"); item.SetAttribute("index",i.ToString()); item.SetAttribute("name",row.Name.Text);
                 item.SetAttribute("type",row.Type.SelectedIndex==0?"AirPlay":row.Type.SelectedIndex==1?"Android":"Windows");

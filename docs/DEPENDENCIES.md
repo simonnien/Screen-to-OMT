@@ -24,6 +24,12 @@ Apple 接收需要 Bonjour 服務；首次設定依上游程式的安裝流程�
 
 本工具暫時使用上游的使用者參數檔並在正常停止時還原。使用期間不要另開一份獨立接收器修改參數。
 
+## FreeShow 本機 MP3 音訊串流
+
+完整 Windows 包包含 `vendor/uxplay/libmp3lame-0.dll`，不需安裝系統編碼器或音效驅動。自行建置時執行 `vendor\capture-python\python.exe tools\install_mp3.py`，會校驗下載並放入可攜元件及對應原始碼封存。
+
+採用 MSYS2 UCRT64 LAME 3.100-3：[二進位](https://mirror.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-lame-3.100-3-any.pkg.tar.zst) SHA-256 `6bc4bf7d2f39a941a695b228818a8c846a53c43c20117e0707e08977b0dd0da9`；DLL `7ae709bf841478222fc468d6aa08cdb47a683feb40ff13fe9fb36359333d4559`。[來源及建置補丁](https://mirror.msys2.org/mingw/sources/mingw-w64-lame-3.100-3.src.tar.zst) SHA-256 `dfd51143ea25aa0b67f5d355127b8a89a27379b1b128f0b2f9eed7c3327656ab`。授權見 [LAME-LICENSE.txt](LAME-LICENSE.txt)。
+
 ## OMT
 
 從 [Open Media Transport](https://github.com/openmediatransport) 取得 Windows x64 原生程式庫，將相依 DLL 放入上述資料夾，保留其授權文件。
