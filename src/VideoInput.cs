@@ -197,6 +197,8 @@ sealed class InputChannel {
     public bool AudioEnabled;
     public volatile string AudioStatus="聲音已關閉";
     internal readonly PreviewAudio PreviewAudio=new PreviewAudio();
+    public Action<int,float[]> RouteAudio;
+    public Action<int> ClearRoutedAudio;
     public bool HasLocalSourceAudio { get { return UseSmartView || (CaptureHwnd!=IntPtr.Zero && ScrcpySerial==null); } }
     public void SetPreviewMonitoring(bool enabled) {
         lock(outputLock) PreviewAudio.SetEnabled(enabled && AudioEnabled && !HasLocalSourceAudio && Running);
@@ -209,13 +211,18 @@ sealed class InputChannel {
     readonly float[] silence=new float[9600];
     public void SetAudio(int level,bool mute) {
         if(level<0 || level>100) throw new ArgumentOutOfRangeException("level");
-        lock(outputLock) { if(muted!=mute || level==0) PreviewAudio.Reset(); volume=level; muted=mute; }
+        lock(outputLock) {
+            if(muted!=mute || level==0) PreviewAudio.Reset();
+            if((volume!=level || muted!=mute) && ClearRoutedAudio!=null) ClearRoutedAudio(Index);
+            volume=level; muted=mute;
+        }
     }
     public void AcceptAudio(byte[] pcm,int count) {
         lock(outputLock) {
             if(!Running || !AudioEnabled || Output==null) return;
             var samples=AudioPcm.Planar(pcm,count,volume,muted);
             Output.SendAudio(samples); PreviewAudio.Push(samples); lastAudio=Video.Clock.Elapsed.TotalSeconds;
+            if(RouteAudio!=null) RouteAudio(Index,samples);
         }
     }
     public async Task StartAudio(IntPtr job) {
@@ -376,6 +383,7 @@ sealed class InputChannel {
     public void MarkDisconnected() {
         lock(outputLock) {
             PreviewAudio.Reset();
+            if(ClearRoutedAudio!=null) ClearRoutedAudio(Index);
             lock(FrameLock) { LastFrameTime=-100; }
             rateStart=-1; rateFrames=0;
             if(Output!=null) Output.Send(black,Width,Height,OutputFps);
@@ -396,7 +404,7 @@ sealed class InputChannel {
     }
     public async Task Stop() {
         Running=false;
-        lock(outputLock) PreviewAudio.Dispose();
+        lock(outputLock) { PreviewAudio.Dispose(); if(ClearRoutedAudio!=null) ClearRoutedAudio(Index); }
         if(androidAudio!=null) { await androidAudio.Stop(); androidAudio=null; }
         if(pipeAudio!=null) { await pipeAudio.Stop(); pipeAudio=null; }
         if(Receiver!=null) {

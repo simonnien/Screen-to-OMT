@@ -46,6 +46,14 @@ done
 lipo -create "$WORK/ScreenToOMT-arm64" "$WORK/ScreenToOMT-x86_64" -output "$APP/Contents/MacOS/ScreenToOMT"
 lipo "$APP/Contents/MacOS/ScreenToOMT" -verify_arch arm64 x86_64
 cp "$ROOT/macos/Info.plist" "$APP/Contents/Info.plist"
+ICONSET="$WORK/ScreenToOMT.iconset"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$ROOT/assets/screen-to-omt-gray-green-v1.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  double=$((size*2))
+  sips -z "$double" "$double" "$ROOT/assets/screen-to-omt-gray-green-v1.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/ScreenToOMT.icns"
 python3 "$ROOT/macos/verify_bundle.py" "$APP"
 for item in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/Resources/Runtime/"*/adb "$APP/Contents/Resources/Runtime/"*/scrcpy; do
   codesign --force --sign - --timestamp=none "$item"

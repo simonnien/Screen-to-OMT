@@ -61,7 +61,7 @@ sealed class PreviewAudio : IDisposable {
     public void Dispose() { enabled=false; Reset(); }
 }
 
-// Each source supplies stereo S16LE at 48 kHz. Gain is applied only to this OMT sender.
+// Each source supplies stereo S16LE at 48 kHz. Its gain/mute also feeds monitoring and the virtual microphone mix.
 static class AudioPcm {
     public const int Rate=48000, Channels=2;
     public static float[] Planar(byte[] pcm,int count,int volume,bool muted) {

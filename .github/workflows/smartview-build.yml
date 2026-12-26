@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/android-smart-view, main]
-    paths: ['receiver/**', 'src/**', 'tests/**', 'build.ps1', '.github/workflows/smartview-build.yml']
+    paths: ['receiver/**', 'src/**', 'tests/**', 'assets/**', 'build.ps1', '.github/workflows/smartview-build.yml']
 permissions:
   contents: read
 jobs:
