@@ -18,12 +18,15 @@ Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測�
 
 ### 手機／視窗 → OMT：Windows 與 Mac 接收工具
 
-目前下載版本：Windows／Mac **1.3.0 Beta 1**（測試版）。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。
+Windows **1.3.1 Beta 1** 分成以下兩版；Mac 維持 **1.3.0 Beta 1**。完整執行元件已包含在壓縮包內，下載後請先全部解壓縮。
 
 | 電腦系統 | 下載程式 | 開啟方式 |
 | --- | --- | --- |
-| Windows 10／11 x64 | [下載 Windows ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.3.0-beta.1/Screen-to-OMT-1.3.0-beta.1-Windows.zip) | 解壓後執行 `Screen-to-OMT.exe` |
-| macOS 13 以上，Apple 晶片／Intel | [下載 Mac Universal ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.3.0-beta.1/Screen-to-OMT-macOS-universal-test.zip) | 解壓後將 `Screen to OMT.app` 拖入「應用程式」 |
+| Windows 10／11 x64：標準版（不含網址音訊） | [下載標準版 ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.3.1-beta.1/Screen-to-OMT-1.3.1-beta.1-Windows-Standard.zip) | 解壓後執行 `Screen-to-OMT.exe` |
+| Windows 10／11 x64：網址音訊版（含 FreeShow 音訊串流） | [下載網址音訊版 ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.3.1-beta.1/Screen-to-OMT-1.3.1-beta.1-Windows-URL-Audio.zip) | 解壓後執行 `Screen-to-OMT.exe` |
+| macOS 13 以上，Apple 晶片／Intel：1.3.0 標準版（無網址音訊） | [下載 Mac Universal ZIP](https://github.com/simonnien/Screen-to-OMT/releases/download/v1.3.0-beta.1/Screen-to-OMT-macOS-universal-test.zip) | 解壓後將 `Screen to OMT.app` 拖入「應用程式」 |
+
+**怎麼選？** 需要把聲音透過網址送入 FreeShow 內建「音訊串流」，請下載「網址音訊版」。不需要這項功能就下載「標準版」；標準版仍保留 OMT 聲音、各路音量／靜音與放大預覽監聽。兩版均有灰綠色圖示，且都不需要安裝虛擬音效驅動。詳見[兩版差異與更新方式](docs/BUILD_VARIANTS.md)。
 
 [查看所有版本與更新說明](https://github.com/simonnien/Screen-to-OMT/releases) · [Windows 使用／更新方法](docs/USER_GUIDE.md) · [Mac 安裝與權限](docs/MACOS.md)
 
@@ -39,7 +42,7 @@ Mac 測試版尚未經 Apple 公證；實際手機連線及影音同步仍需實
 - 各路獨立發布 OMT 來源，預設名稱為 `Screen Input 1` 等。
 - 540p、720p、1080p；30 fps、60 fps 或最大模式。
 - 每路可選[固定 16:9 或跟隨裝置比例](docs/ASPECT_RATIO.md)，預覽及 OMT 會一起調整，支援來源橫直切換。
-- Windows 提供[FreeShow 音訊串流](docs/FREESHOW_AUDIO_STREAM.md)，全部裝置混成一路 HTTP MP3，使用 FreeShow 內建音訊串流收音，免裝音效驅動。
+- Windows「網址音訊版」提供[FreeShow 音訊串流](docs/FREESHOW_AUDIO_STREAM.md)，全部裝置混成一路 HTTP MP3，使用 FreeShow 內建音訊串流收音，免裝音效驅動。
 - 各路可選傳送聲音，並即時獨立靜音及調整 0–100% 音量；預設關閉，需自行勾選。
 - 小預覽與放大預覽，預覽畫質可即時切換；開啟放大檢視時可監聽該路聲音，關閉即停止監聽；支援全螢幕按鈕、F11 切換與 Esc 退出全螢幕。
 - 預覽以約 60Hz 排程，背景轉換只保留最新畫面；實際更新率依來源與電腦效能而定。
@@ -51,9 +54,11 @@ Windows 10／11 x64，使用 Windows 內建 .NET Framework C# 編譯器。
 原始碼庫不包含第三方執行元件。請依 [執行元件說明](docs/DEPENDENCIES.md) 準備 `vendor` 後建置：
 
 ```powershell
-.\build.ps1
+.\build.ps1 -Variant Standard
 .\Screen-to-OMT.exe
 ```
+
+建置網址音訊版改用 `.\build.ps1 -Variant UrlAudio`；未指定 `-Variant` 時預設為 `UrlAudio`。可用 `-OutputName` 指定不同 EXE 檔名。標準版在編譯時排除 HTTP 音訊伺服器與混音器。
 
 執行程式後選擇輸入數量、名稱、裝置類型及來源，按下各路「開始」。
 在 FreeShow 的 OMT 清單選取該路名稱即可；本工具不建立多路合併來源。

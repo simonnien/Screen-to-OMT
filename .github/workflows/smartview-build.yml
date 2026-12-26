@@ -13,7 +13,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build desktop app
         shell: powershell
-        run: .\build.ps1
+        run: |
+          .\build.ps1 -Variant Standard -OutputName Screen-to-OMT-Standard.exe
+          .\build.ps1 -Variant UrlAudio -OutputName Screen-to-OMT-URL-Audio.exe
+      - name: Check both download variants
+        shell: powershell
+        run: .\tests\run-variant-checks.ps1
       - name: Build native Miracast receiver
         shell: powershell
         run: .\receiver\build-receiver.ps1
