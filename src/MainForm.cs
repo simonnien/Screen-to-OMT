@@ -168,13 +168,14 @@ sealed class ScreenToOmt : Form {
     readonly FlowLayoutPanel list=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12)};
     readonly Button startAll=new Button {Text="全部開始",Width=115,Height=32};
     readonly Button stopAll=new Button {Text="全部停止",Width=115,Height=32};
-    readonly VirtualMicrophone microphone=new VirtualMicrophone();
-    readonly ComboBox microphoneDevice=new ComboBox {Width=350,DropDownStyle=ComboBoxStyle.DropDownList,DropDownWidth=550};
-    readonly Button microphoneRefresh=new Button {Text="更新音效裝置",Width=125,Height=30};
-    readonly Button microphoneStart=new Button {Text="開始混音輸出",Width=125,Height=30};
-    readonly Button microphoneStop=new Button {Text="停止混音輸出",Width=125,Height=30,Enabled=false};
-    readonly Label microphoneStatus=new Label {Width=1000,Height=26,Text="虛擬麥克風未啟動；先勾選各路「傳送聲音」並開始。"};
-    string preferredMicrophoneDevice;
+    readonly AudioMixOutput microphone=new AudioMixOutput();
+    readonly TextBox audioStreamUrl=new TextBox {Width=440,ReadOnly=true};
+    readonly Button copyAudioUrl=new Button {Text="複製網址",Width=100,Height=30};
+    readonly Button microphoneStart=new Button {Text="開始音訊串流",Width=125,Height=30};
+    readonly Button microphoneStop=new Button {Text="停止音訊串流",Width=125,Height=30,Enabled=false};
+    readonly Label microphoneStatus=new Label {Width=1000,Height=26,Text="音訊串流未啟動；先勾選各路「傳送聲音」並開始。"};
+    int audioStreamPort=19765;
+    volatile HttpAudioStream audioStream;
     string microphoneHint;
     bool microphoneBusy;
     readonly Label status=new Label {Dock=DockStyle.Bottom,Height=42,Padding=new Padding(12,3,0,0)};
@@ -202,10 +203,10 @@ sealed class ScreenToOmt : Form {
         var pin=new Button {Text="投影 PIN 設定",Width=145,Height=32};
         header.Controls.Add(open); header.Controls.Add(pin);
         header.Controls.Add(new Label {Width=1000,Height=32,Text="FreeShow 的 OMT 目前只收影像；聲音需使用支援 OMT 音訊的接收器。靜音／音量可即時調整。"});
-        header.Controls.AddRange(new Control[]{new Label{Text="虛擬麥克風",Width=105,Height=28},microphoneDevice,microphoneRefresh,microphoneStart,microphoneStop});
+        header.Controls.AddRange(new Control[]{new Label{Text="FreeShow 音訊",Width=120,Height=28},audioStreamUrl,copyAudioUrl,microphoneStart,microphoneStop});
         header.Controls.Add(microphoneStatus);
-        var cableHelp=new LinkLabel {Text="設定方式：全部裝置混音 → 虛擬音效線播放端（如 CABLE Input）→ 其他程式的麥克風選 CABLE Output；安裝音效線",Width=1000,Height=30};
-        cableHelp.LinkClicked+=delegate { Process.Start("https://vb-audio.com/Cable/"); };
+        var cableHelp=new LinkLabel {Text="FreeShow：音訊 → 音訊串流 → 新增，名稱填 Screen to OMT 混音，數值貼上此網址；免音效驅動",Width=1000,Height=30};
+        cableHelp.LinkClicked+=delegate { Process.Start("https://freeshow.app/docs/drawer"); };
         header.Controls.Add(cableHelp);
         Controls.Add(list); Controls.Add(header); Controls.Add(status);
         for(int i=0;i<rows.Length;i++) {
@@ -231,13 +232,12 @@ sealed class ScreenToOmt : Form {
             row.Inspect.Click+=delegate { row.InspectImage(); };
             row.MonitorChanged=delegate(bool enabled) { if(inputs[index]!=null) inputs[index].SetPreviewMonitoring(enabled); };
         }
-        microphoneDevice.SelectedIndexChanged+=delegate { var selected=microphoneDevice.SelectedItem as AudioEndpoint; if(selected!=null) preferredMicrophoneDevice=selected.Id; SavePreferences(); };
-        microphoneRefresh.Click+=delegate { RefreshMicrophoneDevices(); };
+        copyAudioUrl.Click+=delegate { if(!string.IsNullOrEmpty(audioStreamUrl.Text)) Clipboard.SetText(audioStreamUrl.Text); };
         microphoneStart.Click+=delegate {
             try {
-                var selected=microphoneDevice.SelectedItem as AudioEndpoint;
-                if(selected==null) throw new Exception("請先選擇虛擬音效線的播放裝置。");
-                Video.Configure(root); microphoneHint=null; microphone.Start(selected.Id); UpdateMicrophoneControls();
+                Video.Configure(root); microphoneHint=null;
+                microphone.StartStream(()=> { var server=new HttpAudioStream(audioStreamPort); audioStream=server; return server; });
+                UpdateMicrophoneControls();
             } catch(Exception ex) { microphoneStatus.Text=ex.Message; }
         };
         microphoneStop.Click+=async delegate {
@@ -245,7 +245,7 @@ sealed class ScreenToOmt : Form {
             try { await microphone.Stop(); }
             finally { microphoneBusy=false; UpdateMicrophoneControls(); }
         };
-        LoadPreferences(); RefreshMicrophoneDevices(); loading=false;
+        LoadPreferences(); RefreshAudioStreamUrl(); loading=false;
         inputCount.ValueChanged+=delegate { UpdateRows(); SavePreferences(); };
         startAll.Click+=async delegate {
             if(allBusy) return; allBusy=true; UpdateRows();
@@ -267,25 +267,23 @@ sealed class ScreenToOmt : Form {
         UpdateRows(); for(int i=0;i<4;i++) RefreshWindows(i);
     }
     bool AnyBusy() { if(microphoneBusy) return true; foreach(var row in rows) if(row.Busy) return true; return false; }
-    void RefreshMicrophoneDevices() {
-        if(microphone.Started) return;
-        try {
-            microphoneDevice.Items.Clear();
-            foreach(var device in AudioEndpoints.List()) microphoneDevice.Items.Add(device);
-            foreach(AudioEndpoint device in microphoneDevice.Items) if(device.Id==preferredMicrophoneDevice) { microphoneDevice.SelectedItem=device; break; }
-            if(microphoneDevice.SelectedIndex<0 && string.IsNullOrEmpty(preferredMicrophoneDevice))
-                foreach(AudioEndpoint device in microphoneDevice.Items) if(device.IsVirtualCable) { microphoneDevice.SelectedItem=device; break; }
-            microphoneHint=microphoneDevice.SelectedIndex<0?"請選虛擬音效線播放端；沒有虛擬音效線時，可按下方連結安裝。":"全部裝置混音；先勾選各路「傳送聲音」並開始，再按「開始混音輸出」。";
-        } catch(Exception) { microphoneHint="無法讀取音效裝置；請按更新音效裝置重試。"; }
+    void RefreshAudioStreamUrl() {
+        audioStreamUrl.Text="http://127.0.0.1:"+audioStreamPort+"/audio.mp3";
         UpdateMicrophoneControls();
     }
     void UpdateMicrophoneControls() {
-        microphoneDevice.Enabled=microphoneRefresh.Enabled=!microphone.Started && !microphoneBusy;
-        microphoneStart.Enabled=!microphone.Started && !microphoneBusy && !allBusy && microphoneDevice.SelectedIndex>=0;
+        microphoneStart.Enabled=!microphone.Started && !microphoneBusy && !allBusy;
         microphoneStop.Enabled=microphone.Started && !microphoneBusy && !allBusy;
+        var server=audioStream;
+        copyAudioUrl.Enabled=server!=null && server.Running && microphone.Running;
+        if(server!=null && server.Running && server.Port!=audioStreamPort) {
+            audioStreamPort=server.Port; audioStreamUrl.Text=server.Url; SavePreferences();
+        }
         if(microphone.Error!=null) microphoneStatus.Text=microphone.Error;
-        else if(microphone.Started) microphoneStatus.Text=microphone.Running?(microphone.Peak>=.99f?"全部裝置混音輸出中；音量達上限，請降低各路音量。":microphone.Peak>.001f?"全部裝置混音輸出中｜有聲音":"全部裝置混音輸出中｜等待來源聲音") : "正在停止混音輸出…";
-        else microphoneStatus.Text=microphoneHint??"虛擬麥克風未啟動；全部裝置混音輸出，音量／靜音跟隨各路設定。";
+        else if(microphone.Started) {
+            int connected=server==null?0:server.Clients;
+            microphoneStatus.Text=microphone.Running?"全部裝置混音｜FreeShow 連線："+connected+"｜"+(microphone.Peak>=.99f?"音量達上限，請降低各路音量。":microphone.Peak>.001f?"有聲音":"等待來源聲音"):"正在停止音訊串流…";
+        } else microphoneStatus.Text=microphoneHint??"音訊串流未啟動；先勾選各路「傳送聲音」，再開始串流並將網址加到 FreeShow。";
     }
     bool AnyInput() { foreach(var input in inputs) if(input!=null) return true; return false; }
     void UpdateRows() {
@@ -519,7 +517,7 @@ sealed class ScreenToOmt : Form {
         try {
             var doc=new XmlDocument(); doc.XmlResolver=null;
             using(var reader=XmlReader.Create(PreferencesPath,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null})) doc.Load(reader);
-            preferredMicrophoneDevice=doc.DocumentElement.GetAttribute("microphoneDevice");
+            int port; if(int.TryParse(doc.DocumentElement.GetAttribute("audioStreamPort"),out port) && port>=1024 && port<=65435) audioStreamPort=port;
             int count; if(int.TryParse(doc.DocumentElement.GetAttribute("count"),out count) && count>=1 && count<=4) inputCount.Value=count;
             foreach(XmlElement item in doc.DocumentElement.SelectNodes("Input")) {
                 int index; if(!int.TryParse(item.GetAttribute("index"),out index) || index<0 || index>=4) continue;
@@ -546,7 +544,7 @@ sealed class ScreenToOmt : Form {
             Directory.CreateDirectory(Path.Combine(root,"state"));
             Directory.CreateDirectory(Path.GetDirectoryName(PreferencesPath));
             var doc=new XmlDocument(); var settings=doc.CreateElement("Inputs"); settings.SetAttribute("count",inputCount.Value.ToString()); doc.AppendChild(settings);
-            if(!string.IsNullOrEmpty(preferredMicrophoneDevice)) settings.SetAttribute("microphoneDevice",preferredMicrophoneDevice);
+            settings.SetAttribute("audioStreamPort",audioStreamPort.ToString());
             for(int i=0;i<4;i++) {
                 var row=rows[i]; var item=doc.CreateElement("Input"); item.SetAttribute("index",i.ToString()); item.SetAttribute("name",row.Name.Text);
                 item.SetAttribute("type",row.Type.SelectedIndex==0?"AirPlay":row.Type.SelectedIndex==1?"Android":"Windows");

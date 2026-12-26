@@ -31,6 +31,8 @@ Android 11 開始擷取時請先解鎖手機。部分 App／受保護內容可�
 
 ## FreeShow 的確認結果
 
+新版 Windows 可改用 [FreeShow 內建音訊串流](FREESHOW_AUDIO_STREAM.md)接收本工具的 HTTP MP3 混音，不需要音效驅動。2026-12-26 再檢查本機 FreeShow 1.6.8：OMT 仍只取 Video，音訊串流則使用 HTML Audio 播放網址。本工具的 HTTP MP3 不等於 FreeShow 已支援 OMT 音訊；實際播放與影音同步仍需實測。
+
 2026-12-12 檢查本機 FreeShow 1.6.7 安裝檔，以及上游提交 `e0364b8d88a73e7ff74f75314dcd5ff6783f62eb`：
 
 - 本機安裝檔的 `build/electron/capture/streamReceiverProcess.js` 以 `FrameType.Video` 建立 OMT Receiver，並只呼叫 `receive(..., 2)`（Video）。

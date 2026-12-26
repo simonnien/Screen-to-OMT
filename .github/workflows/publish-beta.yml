@@ -28,6 +28,7 @@ jobs:
           source="$(jq -r .head_sha verified-run.json)"
           git fetch --depth=1 origin "$source"
           test "$(git rev-parse "$source:macos")" = "$(git rev-parse HEAD:macos)"
+          test "$(git rev-parse "$source:assets")" = "$(git rev-parse HEAD:assets)"
           test "$(git rev-parse "$source:THIRD_PARTY.md")" = "$(git rev-parse HEAD:THIRD_PARTY.md)"
       - uses: actions/download-artifact@v4
         with:
