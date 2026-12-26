@@ -27,7 +27,7 @@ Windows 版提供 AirPlay、Smart View 及 scrcpy USB／網路輸入；[Mac 測�
 
 [查看所有版本與更新說明](https://github.com/simonnien/Screen-to-OMT/releases) · [Windows 使用／更新方法](docs/USER_GUIDE.md) · [Mac 安裝與權限](docs/MACOS.md)
 
-Mac 測試版尚未經 Apple 公證；實際手機連線及影音同步仍需實測。已確認的 FreeShow 1.6.7 OMT 接收僅支援影像，不會播放 OMT 聲音，詳見 [聲音與相容性說明](docs/AUDIO.md)。
+Mac 測試版尚未經 Apple 公證；實際手機連線及影音同步仍需實測。已確認的 FreeShow 1.6.8 OMT 接收僅支援影像，不會播放 OMT 聲音，詳見 [聲音與相容性說明](docs/AUDIO.md)。
 
 ## 功能
 
